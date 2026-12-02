@@ -470,3 +470,55 @@ audit mode=plan → 故障处置｜影响加载/启动：空
 **测试**：`test/matrix.mjs` 加 9 条（33 项）：5 条安全规则必须 advisory、R4/R19/R25 不得 advisory、矩阵说明含〔提醒〕释义；`test/digest.mjs` 加 3 条（25 项）：advisory 不进 P0/P1/P2、单独计数、INFO 照常计。
 
 **验收**：全量 **49/49**；`audit_gate mode=check` exit 0（相对基线无新增问题）。
+
+## 二十、R14「stand-in 13 次」到底是什么（2026-12-03，用户提问触发，#35）
+
+**用户问**：「R14 装载日志出现 stand-in module 13 次，这一条到底是怎么回事？」
+
+**先说 stand-in 是什么**：宿主加载插件时，如果某个模块 import 失败，它不会让整次启动崩掉，而是**用一个空模块顶替**，日志写：
+
+```
+startup rows answered with a stand-in module: <插件名>; the next page comes up without those plugins
+```
+
+意思是「这一页起来了，但那个插件没生效」。所以 stand-in 是真问题信号——**但要看是哪一次启动**。
+
+**这 13 次的实际构成**（逐条读了 `~/.dsh/unlag-reload.log`）：
+
+| 时间 | 插件 | 次数 |
+|---|---|---|
+| 2026-11-23 08:34 | `dsh-theme-palette` | 1 |
+| 2026-11-28 10:59 ~ 12:24 | `dsh-ops` | 5 |
+| 2026-11-29 02:38 ~ 04:37 | `lunheng-article-pipeline` | 5 |
+| 2026-12-02 00:57 / 01:02 | `dsh-pet-plugin` | 2 |
+
+**全都是历史**。最晚一条是 12-02 凌晨，之后 12-02 16:26 与 16:38 两次启动都干净。日志里一共 150 次 `served N plugins`，13 次 stand-in 分散在 4 个时间点。
+
+**顺带查到一条被两条规则都漏掉的**：12-02 那两次重载同时有
+
+```
+a plugin was already not running and still is not: mkt-tool-wsl (./index.js):
+failed to import: ERR_MODULE_NOT_FOUND: Cannot find module '…\profiles\desktop\.dsh-market\index.js'
+```
+
+即市场装的一个插件入口被解析到了 `.dsh-market/index.js`（路径错）。它属于 `already not running`，而 R14 只匹配 `stand-in module`、R14b 只匹配 `newly not running`——**两条都不管「一直没在跑」这一类**。核实后该包已从 `bundles` 与 `dependencies` 移除，所以是历史残留，不是现存问题。
+
+**缺陷（#35）**：R14 数的是**整个日志文件的累计次数**，不看时间。于是「今天一切正常」却一直报 P1「13 次」，而且这个数字只增不减——日志是追加写的。
+
+**改法（按启动段）**：
+- 采集层：找最后一条 `dsh-unlag X loaded`（每次启动都会打），把它之后的行算作**本次启动段**，新增 `logs.standInSinceStart` / `logs.notRunningSinceStart` / `logs.lastStartAt`。
+- **R14**：只在本次启动段里有 stand-in 时报 P1，标题改「**本次启动**出现 stand-in module N 次（有插件没起来）」。
+- **R14b**：同样只看本次启动段。
+- **新增 R14c / R14d（INFO）**：历史有、本次无 → 「历史 stand-in 13 次（本次启动无；最近一次 2026-12-02 01:02）」。信息不丢，但不算问题，也不给「清理日志」当修法（那只是删证据）。
+- **旧 facts 回退**：没有 `standInSinceStart` 字段（旧缓存 / 老夹具）时回退到全量——宁可误报也不漏报「本次启动有插件没起来」；这种缓存最多存活 60 秒。
+
+**真机效果**：
+
+```
+之前：R14 [P1] 装载日志出现 stand-in module 13 次           → 8.22 / P1 2
+现在：R14c [INFO] 历史 stand-in 13 次（本次启动无；最近一次 2026-12-02 01:02） → 8.40 / P1 1
+```
+
+**测试**：`test/rules-on-fixture.mjs` 加 3 条（历史有→不报 P1 只报 R14c；本次有→P1 且标题写「本次启动」；旧 facts 回退）；`docs/MATRIX.md` 重生成（40 → 42 条）。
+
+**验收**：全量 **49/49 连跑三轮**。

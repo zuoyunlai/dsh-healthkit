@@ -295,11 +295,34 @@ export function runRules(facts, allowlist) {
       confidence: rt && typeof rt.toolCount === 'number' ? 'MEASURED' : 'MEDIUM' }));
   }
 
-  if (facts.logs.standIn && facts.logs.standIn.length) out.push(F({ ruleId: 'R14', dimension: 'reliability', severity: 'P1',
-    title: '装载日志出现 stand-in module ' + facts.logs.standIn.length + ' 次', evidence: [facts.home + '/unlag-reload.log'],
-    measured: { last: facts.logs.standIn[facts.logs.standIn.length - 1].slice(0, 220) } }));
-  if (facts.logs.notRunning && facts.logs.notRunning.length) out.push(F({ ruleId: 'R14b', dimension: 'reliability', severity: 'P1',
-    title: '装载日志出现 newly not running ' + facts.logs.notRunning.length + ' 次', measured: { last: facts.logs.notRunning[facts.logs.notRunning.length - 1].slice(0, 220) } }));
+  // 2026-12-03（用户提问触发）：stand-in 分「本次启动」与「历史」。
+  // 本机实测：日志里 13 条 stand-in，最晚一条是 24 小时前，之后两次启动都干净——
+  // 旧实现数全量，于是健康状态下也一直报 P1「13 次」，让人以为现在有插件没起来。
+  // 缺 standInSinceStart（旧缓存 facts / 老夹具）时回退到全量——宁可误报也不能漏报
+  // 「本次启动有插件没起来」；那条缓存最多存活 60 秒（cache.mjs TTL）。
+  var hasSegmentInfo = Object.prototype.hasOwnProperty.call(facts.logs, 'standInSinceStart');
+  var standInNow = hasSegmentInfo ? (facts.logs.standInSinceStart || []) : (facts.logs.standIn || []);
+  var standInAll = facts.logs.standIn || [];
+  var lastStandIn = standInAll.length ? (standInAll[standInAll.length - 1].match(/^(\d{4}-\d\d-\d\dT[^\s]+Z)/) || [])[1] : null;
+  if (standInNow.length) out.push(F({ ruleId: 'R14', dimension: 'reliability', severity: 'P1',
+    title: '本次启动出现 stand-in module ' + standInNow.length + ' 次（有插件没起来）',
+    evidence: [facts.home + '/unlag-reload.log'],
+    measured: { countSinceStart: standInNow.length, lastStartAt: facts.logs.lastStartAt || null, last: standInNow[standInNow.length - 1].slice(0, 220) } }));
+  // 2026-12-03：R14b 同理——只认本次启动段；历史只在没有现状时降为 INFO 提示。
+  var notRunNow = hasSegmentInfo ? (facts.logs.notRunningSinceStart || []) : (facts.logs.notRunning || []);
+  var notRunAll = facts.logs.notRunning || [];
+  if (notRunNow.length) out.push(F({ ruleId: 'R14b', dimension: 'reliability', severity: 'P1',
+    title: '本次启动出现 newly not running ' + notRunNow.length + ' 次',
+    measured: { countSinceStart: notRunNow.length, last: notRunNow[notRunNow.length - 1].slice(0, 220) } }));
+  // 历史 stand-in / 启动失败：本次干净时给一条 INFO，信息不丢，但不算问题。
+  if (!standInNow.length && standInAll.length) out.push(F({ ruleId: 'R14c', dimension: 'reliability', severity: 'INFO',
+    title: '历史 stand-in ' + standInAll.length + ' 次（本次启动无；最近一次 ' + (lastStandIn ? lastStandIn.slice(0, 16).replace('T', ' ') : '未知') + '）',
+    evidence: [facts.home + '/unlag-reload.log'], measured: { historyCount: standInAll.length, lastStandInAt: lastStandIn },
+    confidence: 'MEASURED',
+    fixHint: '不用改。日志是追加的，历史记录不会自动消失；只清理日志可以让这条消失，但那只是删证据。' }));
+  if (!notRunNow.length && notRunAll.length) out.push(F({ ruleId: 'R14d', dimension: 'reliability', severity: 'INFO',
+    title: '历史 newly not running ' + notRunAll.length + ' 次（本次启动无）',
+    confidence: 'MEASURED' }));
 
   facts.disk.forEach(function (d) {
     if (d.bytes < 50 * 1024 * 1024) return;

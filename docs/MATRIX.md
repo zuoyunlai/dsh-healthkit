@@ -31,8 +31,10 @@
 | `R11` | P1（条件：P1 / P2） | modelCost | 成本记账停更 （条件型，全文见源码） | ✓ | | | ✓ |
 | `R12` | P2 | modelCost | 插件声明了模型值，但无法静态核对运行时实际值（ | ✓ | | | ✓ |
 | `R13` | P1 | context | 压缩策略覆盖率  | ✓ | | | ✓ |
-| `R14` | P1 | reliability | 装载日志出现 stand-in module  | ✓ | | | ✓ |
-| `R14b` | P1 | reliability | 装载日志出现 newly not running  | ✓ | | | ✓ |
+| `R14` | P1 | reliability | 本次启动出现 stand-in module  | ✓ | | | ✓ |
+| `R14b` | P1 | reliability | 本次启动出现 newly not running  | ✓ | | | ✓ |
+| `R14c` | INFO | reliability | 历史 stand-in  | ✓ | | | |
+| `R14d` | INFO | reliability | 历史 newly not running  | ✓ | | | |
 | `R15` | INFO | plugins | 客户端服务插件数  | ✓ | | | |
 | `R16` | P2 | context | 同时挂载  | ✓ | | | ✓ |
 | `R17` | INFO | disk | 大目录  | ✓ | | ✓ | |

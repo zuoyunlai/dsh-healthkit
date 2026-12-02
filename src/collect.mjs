@@ -226,6 +226,17 @@ export function collect(ctxOpts) {
     facts.logs.reloadLines = lines.length;
     facts.logs.standIn = lines.filter(function (l) { return /stand-in module/.test(l); });
     facts.logs.notRunning = lines.filter(function (l) { return /newly not running=[1-9]/.test(l); });
+    // 2026-12-03（用户提问触发）：stand-in 要按**启动段**分，不能数整个日志。
+    // 实测：本机日志里有 13 条 stand-in，但最近一条是 24 小时前；随后两次启动都干净。
+    // 旧实现把历史累计当成现状，于是「今天一切正常」却一直报 P1「13 次」。
+    // 段起点 = 最后一条 `dsh-unlag X loaded`（每次启动都会打）。
+    var startIdx = -1;
+    lines.forEach(function (l, i) { if (/dsh-unlag [\d.]+ loaded/.test(l)) startIdx = i; });
+    var sinceStart = startIdx >= 0 ? lines.slice(startIdx) : [];
+    facts.logs.standInSinceStart = sinceStart.filter(function (l) { return /stand-in module/.test(l); });
+    facts.logs.notRunningSinceStart = sinceStart.filter(function (l) { return /newly not running=[1-9]/.test(l); });
+    var lastStartLine = startIdx >= 0 ? lines[startIdx] : '';
+    facts.logs.lastStartAt = (lastStartLine.match(/^(\d{4}-\d\d-\d\dT[^\s]+Z)/) || [])[1] || null;
     var served = lines.filter(function (l) { return /served [0-9]+ plugins/.test(l); });
     var last = served.length ? served[served.length - 1].match(/served ([0-9]+) plugins/) : null;
     facts.logs.servedPlugins = last ? parseInt(last[1], 10) : null;

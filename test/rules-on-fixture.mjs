@@ -81,6 +81,42 @@ if (dups.length) fails.push('fp-unique');
   if (!ok6) fails.push('R6-shape');
 }
 
+// 2026-12-03（用户提问触发）：R14 必须分「本次启动」与「历史」。
+// 本机实测：日志里 13 条 stand-in，最晚一条 24 小时前，之后两次启动都干净——
+// 旧实现数全量，健康状态下也一直报 P1「13 次」，让人以为现在有插件没起来。
+{
+  var R14base = JSON.parse(JSON.stringify(facts));
+  var r14Of = function (f) { return f.filter(function (x) { return x.ruleId === 'R14'; }); };
+  var r14cOf = function (f) { return f.filter(function (x) { return x.ruleId === 'R14c'; }); };
+
+  // ① 历史有、本次无 → 不报 R14（P1），只报 R14c（INFO）
+  R14base.logs = R14base.logs || {};
+  R14base.logs.standIn = ['2026-11-23T08:34:25.044Z startup rows answered with a stand-in module: x'];
+  R14base.logs.standInSinceStart = [];
+  var f1 = runRules(R14base, {});
+  var okHist = r14Of(f1).length === 0 && r14cOf(f1).length === 1;
+  console.log((okHist ? 'PASS ' : 'FAIL ') + 'R14-history-not-p1');
+  if (!okHist) fails.push('R14-history-not-p1');
+
+  // ② 本次启动有 → R14 判 P1，且标题写「本次启动」
+  var R14now = JSON.parse(JSON.stringify(R14base));
+  R14now.logs.standInSinceStart = ['2026-12-03T01:00:00.000Z startup rows answered with a stand-in module: y'];
+  R14now.logs.standIn = R14now.logs.standIn.concat(R14now.logs.standInSinceStart);
+  var f2 = runRules(R14now, {});
+  var hit2 = r14Of(f2);
+  var okNow = hit2.length === 1 && hit2[0].severity === 'P1' && /本次启动/.test(hit2[0].title);
+  console.log((okNow ? 'PASS ' : 'FAIL ') + 'R14-now-is-p1');
+  if (!okNow) fails.push('R14-now-is-p1');
+
+  // ③ 旧 facts（没有 standInSinceStart 字段）→ 回退全量，宁可误报不漏报
+  var R14old = JSON.parse(JSON.stringify(R14base));
+  delete R14old.logs.standInSinceStart;
+  var f3 = runRules(R14old, {});
+  var okFallback = r14Of(f3).length === 1;
+  console.log((okFallback ? 'PASS ' : 'FAIL ') + 'R14-old-facts-fallback');
+  if (!okFallback) fails.push('R14-old-facts-fallback');
+}
+
 console.log('---');
 console.log('findings=' + findings.length + ' failed=' + fails.length + ' (' + fails.join(',') + ')');
 if (fails.length) process.exit(1);
