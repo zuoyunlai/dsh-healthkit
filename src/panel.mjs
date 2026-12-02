@@ -10,7 +10,7 @@
 //      另给「修复顺序」与「优化建议」，折叠用原生 <details>（无脚本也能展开）。
 import path from 'node:path';
 import { audit } from './engine.mjs';
-import { headlineOf } from './digest.mjs';
+import { headlineOf, countBySeverity } from './digest.mjs';
 import { stats, load as loadHistory } from './history.mjs';
 import { analyze as trimAnalyze } from './trim.mjs';
 import { scan as cleanScan, PROTECTED_NAMES as CLEAN_PROTECTED } from './clean.mjs';
@@ -94,7 +94,7 @@ export function collectBadge(home) {
 export const PANEL_SCHEMA = 'dsh-healthkit/panel/v1';
 export const PANEL_REQUIRED_KEYS = [
   'schema', 'at', 'score', 'raw', 'band', 'bands', 'count', 'retired', 'product',
-  'p0', 'p1', 'p2', 'info', 'headline', 'trend', 'items', 'plan', 'clean', 'trim', 'capabilities', 'dims', 'gate',
+  'p0', 'p1', 'p2', 'info', 'advisory', 'headline', 'trend', 'items', 'plan', 'clean', 'trim', 'capabilities', 'dims', 'gate',
 ];
 
 // 略短于引擎的事实缓存 TTL（cache.mjs 的 60s）：页面的 60 秒自刷新每次都落在
@@ -177,8 +177,9 @@ export function collectSummary() {
   if (cache.data && now - cache.at < CACHE_MS) return cache.data;
 
   const r = audit({ scenario: 'general' });
-  const by = { P0: 0, P1: 0, P2: 0, INFO: 0 };
-  r.findings.forEach((f) => { if (by[f.severity] !== undefined) by[f.severity] += 1; });
+  // 2026-12-03：计数走单一真源（digest.countBySeverity）——它已把 advisory 排除在
+  // P0/P1/P2 之外并单独计数，面板与首屏/CLI 才不会各算一套。
+  const by = countBySeverity(r.findings);
 
   const sorted = r.findings.slice().sort((a, b) => {
     const da = SEV_ORDER[a.severity] === undefined ? 9 : SEV_ORDER[a.severity];
@@ -309,7 +310,7 @@ export function collectSummary() {
     count: r.findings.length,
     findings: r.findings.length, // 兼容旧字段
     retired: r.retired.length,
-    p0: by.P0, p1: by.P1, p2: by.P2, info: by.INFO,
+    p0: by.P0, p1: by.P1, p2: by.P2, info: by.INFO, advisory: by.advisory,
     headline: headlineOf(by, r.score.total, r.findings.length),
     // 产品指标（第二次运行 / 采纳率 / 误报率）：面板只展示，不打分、不参与评分。
     product: (() => {
@@ -549,7 +550,10 @@ export function pageHtml(data) {
   const cards = [
     '<div class="card"><div class="k">总分（10 分制）</div><div class="v">' + num(d.score, 2) + '</div><div class="row">' + sevRow + '</div></div>',
     '<div class="card"><div class="k">分档</div><div class="v">' + esc(d.band) + '</div><div class="dim">' + esc(d.headline) + '</div></div>',
-    '<div class="card"><div class="k">未解决 / 已退役</div><div class="v">' + num(d.count) + ' <small>/ ' + num(d.retired) + '</small></div></div>',
+    // 2026-12-03（用户原则）：未解决数含「建议项」（advisory，不计分）。
+    // 卡片里点明，读者才不会把 31 当成「要修 31 条」——P0+P1+P2 是 11 条。
+    '<div class="card"><div class="k">未解决 / 已退役</div><div class="v">' + num(d.count) + ' <small>/ ' + num(d.retired) + '</small></div>' +
+      (d.advisory ? '<div class="dim">其中建议项 ' + num(d.advisory) + ' 条（不计分）</div>' : '') + '</div>',
     '<div class="card"><div class="k">最新分 / 记账</div><div class="v">' + esc(trendTxt) + '</div><div class="dim">' + esc(trendSub) + '</div>' + trendChart(d.trend.recent) + '</div>',
     '<div class="card"><div class="k">可清理空间</div><div class="v">' + esc(cleanTxt) + '</div><div class="dim">' + esc(cleanSub) + '</div></div>',
     // 2026-12-02 反哺 #14：B4 要求把「宿主上限」全部改成「基线，非官方上限」，只改了

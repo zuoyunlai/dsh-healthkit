@@ -39,8 +39,14 @@ export function pickTopActions(findings, limit) {
 }
 
 export function countBySeverity(findings) {
-  const by = { P0: 0, P1: 0, P2: 0, INFO: 0 };
-  (findings || []).forEach((f) => { if (f && by[f.severity] !== undefined) by[f.severity] += 1; });
+  const by = { P0: 0, P1: 0, P2: 0, INFO: 0, advisory: 0 };
+  (findings || []).forEach((f) => {
+    if (!f) return;
+    // 2026-12-03（用户原则）：advisory（用户自选的安全配置等）不进 P0/P1/P2 计数——
+    // 「P2 8」必须和「8 条计分项」对得上；提醒项单独一栏，否则读者会以为要修 12 条。
+    if (f.advisory === true) { by.advisory += 1; return; }
+    if (by[f.severity] !== undefined) by[f.severity] += 1;
+  });
   return by;
 }
 

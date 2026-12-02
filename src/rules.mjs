@@ -208,7 +208,11 @@ export function runRules(facts, allowlist) {
     // 2026-12-02 反哺 #20：按形状找权限声明，不再只认 id === 'permission'。
     var perm = findPermissionEntry(entries);
     if (!perm) {
-      out.push(F({ ruleId: 'R7', dimension: 'security', severity: 'P2', title: '未显式声明权限 preset（' + p.name + ' 走宿主默认）', confidence: 'UNKNOWN', measured: { profile: p.name } }));
+      out.push(F({ ruleId: 'R7', dimension: 'security', severity: 'P2', advisory: true,
+        title: '未显式声明权限 preset（' + p.name + ' 走宿主默认）', confidence: 'UNKNOWN', measured: { profile: p.name },
+        // 2026-12-03（用户原则）：安全**配置**是用户的选择，不是「待修订项」——
+        // 只提醒，不计分、不进「必须处理」、不封顶。
+        fixHint: '走宿主默认不等于不安全，只是没写明。想知道当前实际档位时在补丁里显式声明 permission preset。' }));
     } else {
       // 2026-11-20 审计 P1：这里原名 cfg，var 提升到函数作用域，把顶部 allowlist 覆盖掉，
       // 于是「第一个声明 permission 的 profile」之后，allowlist.corePatchIds/exclusionsDead 全部失效。
@@ -217,12 +221,18 @@ export function runRules(facts, allowlist) {
       var preset = (permCfg.presets || {})[presetName] || {};
       var approval = preset.approval, sandbox = preset.sandbox;
       if (presetName === 'danger-full-access' && approval === 'never') {
-        out.push(F({ ruleId: 'R7a', dimension: 'security', severity: 'P0',
+        // 2026-12-03（用户原则）：这原来是 P0（封顶 5 分）+ 一条「可选 A/B/C」的修法，
+        // 等于体检器替用户做价值判断。权限档位是用户自己设的取舍——这里只提醒，不判修订：
+        // P2 + advisory ⇒ 不计分、不进「必须处理」、不封顶、check 里 PASS，但仍在问题清单里可见。
+        out.push(F({ ruleId: 'R7a', dimension: 'security', severity: 'P2', advisory: true,
           title: '默认档位 = danger-full-access 且 approval = never（' + p.name + '）',
           evidence: [p.dir + '/' + (p.patchFile || 'cordis.patch.yml')], measured: { defaultPreset: presetName, sandbox: sandbox, approval: approval, profile: p.name },
-          fixHint: '价值判断，不自动改：可选 A 保持+加护栏 / B 改 workspace-write+ask / C 不动' }));
+          fixHint: '这是你的选择，不需要改。它的实际含义是：任意路径可读写，且任何操作都不再弹确认——不可逆操作的最后一道闸门只剩模型自身的判断。要收紧时改 defaultPreset 与对应 preset 的 approval 即可。' }));
       } else if (approval === 'never') {
-        out.push(F({ ruleId: 'R7b', dimension: 'security', severity: 'P1', title: 'approval = never（' + p.name + '/' + presetName + '）', evidence: [p.dir + '/' + (p.patchFile || 'cordis.patch.yml')], measured: { defaultPreset: presetName, approval: approval, profile: p.name } }));
+        out.push(F({ ruleId: 'R7b', dimension: 'security', severity: 'P2', advisory: true,
+          title: 'approval = never（' + p.name + '/' + presetName + '）', evidence: [p.dir + '/' + (p.patchFile || 'cordis.patch.yml')],
+          measured: { defaultPreset: presetName, approval: approval, profile: p.name },
+          fixHint: '同上：只提示。approval=never 会让所有需要确认的操作自动放行，档位本身由你决定。' }));
       }
     }
   }
@@ -402,11 +412,12 @@ export function runRules(facts, allowlist) {
 
   var pp = permPreset();
   if (facts.credentialsFiles && facts.credentialsFiles.length && pp.preset === 'danger-full-access') {
-    out.push(F({ ruleId: 'R8', dimension: 'security', severity: 'P1',
+    out.push(F({ ruleId: 'R8', dimension: 'security', severity: 'P2', advisory: true,
       title: '凭据文件对同进程 shell 可读（栅栏只在工具层）',
       evidence: facts.credentialsFiles.map(function (f) { return facts.home + '/' + f; }),
       measured: { credentialsFiles: facts.credentialsFiles, defaultPreset: pp.preset },
-      fixHint: '用 OS ACL 收紧凭据文件，或把默认档位降到 workspace-write；不自动执行' }));
+      // 2026-12-03：这条是「用户选了 danger 档位」的派生结论，不该和 R7a 各罚一次。
+      fixHint: '只提示。要收紧：用 OS ACL 限制凭据文件，或把默认档位降到 workspace-write。' }));
   } else if (facts.credentialsFiles && facts.credentialsFiles.length) {
     // 2026-11-20 审计 P2：旧版只有「danger-full-access → P1」与「没凭据 → INFO」两个分支。
     // 有凭据、但默认档位判不出来时一条都不报——安全维度在取证缺口时反而更安静。
@@ -441,10 +452,11 @@ export function runRules(facts, allowlist) {
     });
   });
   if (openSurfaces.length) {
-    out.push(F({ ruleId: 'R10', dimension: 'security', severity: 'P2',
+    out.push(F({ ruleId: 'R10', dimension: 'security', severity: 'P2', advisory: true,
       title: '高危扩展面未设白名单/黑名单 ' + openSurfaces.length + ' 处',
       evidence: [facts.home + '/profiles'], measured: { surfaces: openSurfaces },
-      fixHint: '逐项开通 allowlist/blocklist；无明确需求时保持空数组是显式接受风险' }));
+      // 2026-12-03：不配白名单是显式接受风险，只提醒。要收紧就逐项开 allowlist/blocklist。
+      fixHint: '只提示。无明确需求时保持空数组是显式接受风险；要收紧时逐项开 allowlist/blocklist。' }));
   } else {
     out.push(F({ ruleId: 'R10', dimension: 'security', severity: 'INFO', title: '未发现空白的域名白名单字段', confidence: 'MEASURED' }));
   }

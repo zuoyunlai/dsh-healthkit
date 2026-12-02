@@ -25,6 +25,8 @@ const RUN_SCHEMA = {
     p0: { type: 'number' },
     p1: { type: 'number' },
     p2: { type: 'number' },
+    // 2026-12-03：advisory（建议项，不计分）单独计数，不混进 P0/P1/P2。
+    advisory: { type: 'number' },
     findings: { type: 'number' },
     retired: { type: 'number' },
     summary: { type: 'string' },
@@ -340,7 +342,10 @@ function rawToolList(deps) {
       render(_args, v) {
         const lines = [
           'dsh-healthkit · ' + v.score + '/10（' + v.band + '）',
-          'P0 ' + v.p0 + ' · P1 ' + v.p1 + ' · P2 ' + v.p2 + ' · 共 ' + v.findings + ' 条 · 已退役 ' + v.retired,
+          'P0 ' + v.p0 + ' · P1 ' + v.p1 + ' · P2 ' + v.p2 +
+          // 2026-12-03：用户自选的安全配置是「提醒项」，不计入 P0/P1/P2，单列一行。
+          (v.advisory ? ' · 建议 ' + v.advisory + '（不计分）' : '') +
+          ' · 共 ' + v.findings + ' 条 · 已退役 ' + v.retired,
           '',
           v.summary,
         ];
@@ -403,6 +408,7 @@ function rawToolList(deps) {
         p0: by.P0 || 0,
         p1: by.P1 || 0,
         p2: by.P2 || 0,
+        advisory: by.advisory || 0,
         findings: r.findings.length,
         retired: r.retired.length,
         headline: first.headline,

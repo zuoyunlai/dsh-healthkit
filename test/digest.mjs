@@ -104,6 +104,18 @@ ok('CLI 必须支持 --source 与 --no-record', /--source/.test(binSrc) && /no-r
   ok('「其余」不再出现「其余 另有」重复', !/其余\s*另有/.test(fr), fr);
 }
 
+// 2026-12-03（用户原则）：advisory（用户自选的安全配置等）是「提醒项」，
+// 不许混进 P0/P1/P2 计数——否则「P2 12」和「12 条计分项」对不上，读者会以为都要修。
+{
+  const c = countBySeverity([
+    { severity: 'P2' }, { severity: 'P2', advisory: true },
+    { severity: 'P0', advisory: true }, { severity: 'INFO' },
+  ]);
+  ok('advisory 不进 P0/P1/P2 计数', c.P2 === 1 && c.P0 === 0, JSON.stringify(c));
+  ok('advisory 单独计数', c.advisory === 2, String(c.advisory));
+  ok('INFO 照常计（advisory 与 INFO 是两回事）', c.INFO === 1, String(c.INFO));
+}
+
 fs.rmSync(home, { recursive: true, force: true });
 delete process.env.DSH_HEALTHKIT_NO_CACHE;
 console.log('digest: 通过（' + n + ' 项断言 · 首屏结论化 + 差异周报 + 待验清单 + R17 出口 + CLI 接线 + 门面文案）');

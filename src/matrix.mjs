@@ -81,7 +81,10 @@ export function extractRules(root0) {
   let m;
   while ((m = idRe.exec(src)) !== null) {
     const id = m[1];
-    const tail = src.slice(m.index, m.index + 900);
+    // 2026-12-03：窗口必须**止于下一条 ruleId**。用固定 900 字符时，长规则（R4/R19）
+    // 会吃到下一条的 `advisory: true`，于是矩阵把「要修的」标成「只提醒」——比不标更糟。
+    const nextIdx = src.indexOf('ruleId:', m.index + 8);
+    const tail = src.slice(m.index, nextIdx === -1 ? m.index + 900 : Math.min(m.index + 900, nextIdx));
     const sev = severityOf(tail);
     const dim = (tail.match(/dimension:\s*'([^']+)'/) || [])[1] || '';
     const tIdx = tail.indexOf('title:');
@@ -100,6 +103,9 @@ export function extractRules(root0) {
         conditional: sev.conditional === true,
         severityAll: sev.all || [],
         dimension: dim,
+        // 2026-12-03（用户原则）：advisory = 「只提醒、不计分、不进修法」。
+        // 矩阵必须能看出来，否则读者会以为 P2 就是要修。
+        advisory: /advisory:\s*true/.test(tail),
         // 条件型规则的标题常只覆盖一个分支（R2c 的首个字面量是 YAML 缺失那一支），
         // 加个标记提醒读者去看源码，不要让矩阵替规则下结论。
         title: (title.slice(0, 72) + (sev.conditional ? "（条件型，全文见源码）" : "")),
@@ -126,6 +132,8 @@ export function buildMatrix(root0) {
     severityAll: r.severityAll || [],
     dimension: r.dimension || '—',
     title: r.title,
+    // 2026-12-03：advisory 要透传到渲染层，否则矩阵看不出「这条只提醒」。
+    advisory: r.advisory === true,
     audit: true,                       // 所有规则都进体检
     boot: Object.prototype.hasOwnProperty.call(BOOT_COVERED, r.ruleId),
     clean: Object.prototype.hasOwnProperty.call(CLEAN_COVERED, r.ruleId),
@@ -150,10 +158,12 @@ export function renderMatrix(m) {
   L.push('');
   L.push('三条身份用三列表示：**体检**（日常评分）/ **探针**（改完配置能不能起来）/ **门禁**（CI 只判新增与回归）。');
   L.push('');
+  L.push('严重度后缀 **〔提醒〕** = `advisory`：用户自选的安全配置等，**只提醒不计分**——不进「必须处理」、不封顶、门禁判 PASS，但仍在问题清单里可见。');
+  L.push('');
   L.push('| 规则 | 严重度 | 维度 | 抓什么 | 体检 | 探针 | 清理 | 门禁 |');
   L.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const r of m.rows) {
-    const sevCell = r.severity + (r.conditional ? '（条件：' + r.severityAll.join(' / ') + '）' : '');
+    const sevCell = r.severity + (r.conditional ? '（条件：' + r.severityAll.join(' / ') + '）' : '') + (r.advisory ? '〔提醒〕' : '');
     L.push('| `' + r.ruleId + '` | ' + sevCell + ' | ' + r.dimension + ' | ' + r.title + ' |' +
       ' ✓ |' + (r.boot ? ' ✓ |' : ' |') + (r.clean ? ' ✓ |' : ' |') + (r.gate ? ' ✓ |' : ' |'));
   }

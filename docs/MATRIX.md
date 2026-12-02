@@ -5,6 +5,8 @@
 
 三条身份用三列表示：**体检**（日常评分）/ **探针**（改完配置能不能起来）/ **门禁**（CI 只判新增与回归）。
 
+严重度后缀 **〔提醒〕** = `advisory`：用户自选的安全配置等，**只提醒不计分**——不进「必须处理」、不封顶、门禁判 PASS，但仍在问题清单里可见。
+
 | 规则 | 严重度 | 维度 | 抓什么 | 体检 | 探针 | 清理 | 门禁 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `R1` | P2 | consistency | 装了但从未在任何 profile 启用  | ✓ | ✓ | | ✓ |
@@ -20,12 +22,12 @@
 | `R4` | P1（条件：P1 / P2） | consistency | .bak/副本堆积 （条件型，全文见源码） | ✓ | | ✓ | ✓ |
 | `R5` | P1 | consistency | 配置未纳入版本控制（profiles/.git 不存在） | ✓ | | | ✓ |
 | `R6` | P2 | consistency | 多 profile 的 providers 段已漂移 | ✓ | | | ✓ |
-| `R7` | P2 | security | 未显式声明权限 preset（ | ✓ | | | ✓ |
-| `R7a` | P0 | security | 默认档位 = danger-full-access 且 approval = never（ | ✓ | | | ✓ |
-| `R7b` | P1 | security | approval = never（ | ✓ | | | ✓ |
-| `R8` | P1 | security | 凭据文件对同进程 shell 可读（栅栏只在工具层） | ✓ | | | ✓ |
+| `R7` | P2〔提醒〕 | security | 未显式声明权限 preset（ | ✓ | | | ✓ |
+| `R7a` | P2〔提醒〕 | security | 默认档位 = danger-full-access 且 approval = never（ | ✓ | | | ✓ |
+| `R7b` | P2〔提醒〕 | security | approval = never（ | ✓ | | | ✓ |
+| `R8` | P2〔提醒〕 | security | 凭据文件对同进程 shell 可读（栅栏只在工具层） | ✓ | | | ✓ |
 | `R9` | P0 | security | 外部密钥不在 ~/.ssh 下  | ✓ | | | ✓ |
-| `R10` | P2 | security | 高危扩展面未设白名单/黑名单  | ✓ | | | ✓ |
+| `R10` | P2〔提醒〕 | security | 高危扩展面未设白名单/黑名单  | ✓ | | | ✓ |
 | `R11` | P1（条件：P1 / P2） | modelCost | 成本记账停更 （条件型，全文见源码） | ✓ | | | ✓ |
 | `R12` | P2 | modelCost | 插件声明了模型值，但无法静态核对运行时实际值（ | ✓ | | | ✓ |
 | `R13` | P1 | context | 压缩策略覆盖率  | ✓ | | | ✓ |
@@ -36,12 +38,12 @@
 | `R17` | INFO | disk | 大目录  | ✓ | | ✓ | |
 | `R18` | INFO | disk | 引擎资产（判为不可回收）： | ✓ | | ✓ | |
 | `R19` | P1（条件：P1 / P2） | disk | 默认工作区不干净：（条件型，全文见源码） | ✓ | | | ✓ |
-| `R19b` | INFO | disk | 默认工作区里有  | ✓ | | | |
-| `R20` | P2 | plugins | 能力冗余： | ✓ | | | ✓ |
+| `R19b` | INFO〔提醒〕 | disk | 默认工作区里有  | ✓ | | | |
+| `R20` | P2〔提醒〕 | plugins | 能力冗余： | ✓ | | | ✓ |
 | `R21` | INFO | plugins | 未发现本地 agent preset（全部为内置预设） | ✓ | | | |
-| `R21a` | P2 | plugins | 预设『 | ✓ | | | ✓ |
-| `R21b` | P2 | plugins | 预设『 | ✓ | | | ✓ |
-| `R21d` | INFO | plugins | 预设『 | ✓ | | | |
+| `R21a` | P2〔提醒〕 | plugins | 预设『 | ✓ | | | ✓ |
+| `R21b` | P2〔提醒〕 | plugins | 预设『 | ✓ | | | ✓ |
+| `R21d` | INFO〔提醒〕 | plugins | 预设『 | ✓ | | | |
 | `R21e` | INFO | plugins | 本地预设  | ✓ | | | |
 | `R22` | P0 | reliability | file:/link: 依赖目标不存在  | ✓ | ✓ | | ✓ |
 | `R23` | P0 | reliability | bundle 未声明 dsh.bundle，宿主会静默跳过  | ✓ | ✓ | | ✓ |

@@ -61,4 +61,19 @@ ok('矩阵不承诺全目录兼容', onDisk.indexOf('不是「全目录 × 宿�
 const empty = extractRules(path.join(root, 'test'));
 ok('空/无规则目录返回空数组', Array.isArray(empty) && empty.length === 0);
 
-console.log('matrix: 通过（' + n + ' 项断言 · 抽取完整性 / 覆盖表 / 生成物不漂）');
+// ⑦ 2026-12-03（用户原则）：advisory 规则必须在矩阵里标出来，且**不能误标**。
+// 误标的后果比不标更糟——矩阵会说「这条只提醒」，而它其实要修。
+{
+  const mtx = buildMatrix(root);
+  const row = (id) => mtx.rows.find((r) => r.ruleId === id);
+  for (const id of ['R7', 'R7a', 'R7b', 'R8', 'R10']) {
+    ok(id + ' 标为 advisory（用户自选的安全配置只提醒）', row(id) && row(id).advisory === true, JSON.stringify(row(id) && row(id).advisory));
+  }
+  // 这几条**不是** advisory：抽取窗口越界曾把它们误标（吃到下一条的 advisory: true）
+  for (const id of ['R4', 'R19', 'R25']) {
+    ok(id + ' 不得标为 advisory（窗口不许越界）', row(id) && row(id).advisory === false, JSON.stringify(row(id) && row(id).advisory));
+  }
+  ok('矩阵说明里解释了〔提醒〕的含义', onDisk.indexOf('〔提醒〕') !== -1 && onDisk.indexOf('只提醒不计分') !== -1);
+}
+
+console.log('matrix: 通过（' + n + ' 项断言 · 抽取完整性 / 覆盖表 / 生成物不漂 / advisory 标记）');
