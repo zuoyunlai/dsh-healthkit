@@ -108,8 +108,10 @@ ok('归因潜力分必须 ≥ 当前分', typeof at.potentialAll === 'number' &&
 // 2026-12-02 反哺 #7：故障处置的判据是「失败会改变能不能跑」，R1（装了未挂载→不生效）与
 // R25（声明 bundle 未安装→宿主静默跳过）必须在内；R19（工作区散件）这类清洁度不在内。
 {
-  ok('R1 属于故障处置', isFaultRule('R1') === true);
-  ok('R25 属于故障处置', isFaultRule('R25') === true);
+  // 2026-12-03（用户提问触发）：R1 从故障处置移出——「装了没启用」不影响能不能加载，
+  // 插件本来就没声明要加载；多 profile 下「某个 profile 没启用」还完全正常（已拆成 R1c INFO）。
+  ok('R1 不属于故障处置（声明一致性，不是加载故障）', isFaultRule('R1') === false);
+  ok('R25 属于故障处置（声明了 bundle 但没装 → 宿主静默跳过）', isFaultRule('R25') === true);
   ok('R14b 属于故障处置', isFaultRule('R14b') === true);
   ok('R19（清洁度）不属于故障处置', isFaultRule('R19') === false);
   ok('R7a（安全档位）不属于故障处置，单列 P0 必须处理', isFaultRule('R7a') === false);

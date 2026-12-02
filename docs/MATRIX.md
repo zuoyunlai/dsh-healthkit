@@ -7,8 +7,9 @@
 
 | 规则 | 严重度 | 维度 | 抓什么 | 体检 | 探针 | 清理 | 门禁 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `R1` | P1 | consistency | 装了但未启用  | ✓ | ✓ | | ✓ |
+| `R1` | P2 | consistency | 装了但从未在任何 profile 启用  | ✓ | ✓ | | ✓ |
 | `R1b` | INFO | consistency | 按你的停用选择未挂载  | ✓ | | | |
+| `R1c` | INFO | consistency | 本 profile 未启用、其他 profile 在用  | ✓ | | | |
 | `R2` | P2 | consistency | disabled 指向的包不在依赖里（疑似空转）  | ✓ | ✓ | | ✓ |
 | `R2b` | INFO | consistency | disabled 条目对应你的停用记录  | ✓ | | | |
 | `R2c` | P0（条件：P0 / P2） | consistency | 无法读取 patch（体检器缺 YAML 解析器，不代表配置有问题）（条件型，全文见源码） | ✓ | | | ✓ |

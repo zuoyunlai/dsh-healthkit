@@ -27,6 +27,8 @@ const by = (list, id) => list.filter((f) => f.ruleId === id);
   const f = runRules(fs1, allow);
   const r1 = by(f, 'R1');
   assert.equal(r1.length, 1, '无停用记录时应报 R1（1 条）');
+  // 2026-12-03（用户提问触发）：R1 从 P1 降为 P2——「装了没启用」不影响能不能加载。
+  assert.equal(r1[0].severity, 'P2', 'R1 应是 P2（声明一致性），不是 P1');
   assert.match(r1[0].fixHint, /先确认/, 'R1 修法必须先要求确认是否还需要');
   assert.doesNotMatch(r1[0].fixHint, /plugin --profile \S+ remove/, 'R1 不得直接把 remove 当修法');
   assert.equal(r1[0].confidence, 'MEASURED', '读到市场状态时置信度应为 MEASURED');
@@ -102,4 +104,23 @@ const by = (list, id) => list.filter((f) => f.ruleId === id);
   assert.equal(by(f, 'R1b').length, 1, '应报 1 条 R1b');
 }
 
-console.log('intent: 通过（R1 降噪 / R1b / 置信度降级 / R2 与 R2b 分流 / 短 id↔完整包名）');
+// ⑧ 2026-12-03（用户提问触发）：多 profile 下「某个 profile 没启用、别的 profile 在用」
+// 是多 profile 的正常用法（desktop 用主题、web 不用），不该报「装了但从未启用」。
+{
+  const fs8 = factsWith((p, f) => {
+    p.marketDisabled = [];
+    p.marketStateReadable = true;
+    const other = f.profiles.find((x) => x.name !== p.name);
+    assert.ok(other, '夹具需要第二个 profile');
+    // 把 desktop 的未挂载依赖整体挂到另一个 profile 上
+    other.bundles = (other.bundles || []).concat(p.depsNotBundledRaw || []);
+  });
+  const list = runRules(fs8, allow);
+  assert.equal(by(list, 'R1').length, 0, '其他 profile 在用 → 不该报 R1（从未启用）');
+  const r1c = by(list, 'R1c');
+  assert.ok(r1c.length >= 1, '应报 R1c（本 profile 未启用、其他 profile 在用）');
+  assert.equal(r1c[0].severity, 'INFO', 'R1c 应是 INFO');
+  assert.match(r1c[0].title, /其他 profile 在用/, 'R1c 标题要说清是哪个情形');
+}
+
+console.log('intent: 通过（R1 降噪 / R1b / R1c 多 profile / 置信度降级 / R2 与 R2b 分流 / 短 id↔完整包名）');

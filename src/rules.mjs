@@ -83,12 +83,32 @@ export function runRules(facts, allowlist) {
       measured: { count: intentNotBundled.length, packages: intentNotBundled, profile: p.name },
       confidence: 'MEASURED',
       fixHint: '不用改。停用但没卸载会继续占磁盘；要收回空间再卸载（重新启用需重装）。' }));
-    if (realNotBundled.length) out.push(F({ ruleId: 'R1', dimension: 'consistency', severity: 'P1',
-      title: '装了但未启用 ' + realNotBundled.length + ' 个（' + p.name + '）',
-      evidence: [p.dir + '/package.json'], measured: { count: realNotBundled.length, packages: realNotBundled, profile: p.name },
+    // 2026-12-03（用户提问触发）：「装了未启用」判 P1 太严，而且多 profile 下完全正常。
+    // 修法两点：
+    //   ① 只在「**所有** profile 都没启用」时才算「装了但从未启用」；
+    //      只在某个 profile 缺、别的 profile 在用 → INFO（这正是多 profile 的用法：
+    //      desktop 用主题、web 不用）。
+    //   ② R1 从 P1 降为 P2，并从 FAULT_RULES 移出——它不影响「能不能加载」
+    //      （插件本来就没声明要加载），只是「声明一致性」问题。真故障是 R25
+    //      （声明了 bundle 但没装 → 宿主静默跳过）。
+    var enabledElsewhere = function (name) {
+      return facts.profiles.some(function (q) {
+        return q.name !== p.name && Array.isArray(q.bundles) && q.bundles.indexOf(name) !== -1;
+      });
+    };
+    var partialNotBundled = realNotBundled.filter(function (d) { return enabledElsewhere(d); });
+    var neverNotBundled = realNotBundled.filter(function (d) { return !enabledElsewhere(d); });
+    if (partialNotBundled.length) out.push(F({ ruleId: 'R1c', dimension: 'consistency', severity: 'INFO',
+      title: '本 profile 未启用、其他 profile 在用 ' + partialNotBundled.length + ' 个（' + p.name + '）：符合多 profile 配置',
+      evidence: [p.dir + '/package.json'], measured: { count: partialNotBundled.length, packages: partialNotBundled, profile: p.name },
+      confidence: 'MEASURED',
+      fixHint: '不用改。如果这个 profile 也想要，把包加回它的 dsh.profile.bundles；不需要就保持现状。' }));
+    if (neverNotBundled.length) out.push(F({ ruleId: 'R1', dimension: 'consistency', severity: 'P2',
+      title: '装了但从未在任何 profile 启用 ' + neverNotBundled.length + ' 个（' + p.name + '）',
+      evidence: [p.dir + '/package.json'], measured: { count: neverNotBundled.length, packages: neverNotBundled, profile: p.name },
       // 市场停用记录读不到时，「未启用」可能包含未记录的主动停用 → 不许当成已证故障
       confidence: p.marketStateReadable === true ? 'MEASURED' : 'MEDIUM',
-      fixHint: 'L3-plan: 先确认这些包是否还需要。需要 → 加回 dsh.profile.bundles；确认不再需要 → 再卸载（停用/移除后重新启用需重装）：' + realNotBundled.join(' ') }));
+      fixHint: 'L3-plan: 先确认这些包是否还需要。需要 → 加回 dsh.profile.bundles；确认不再需要 → 再卸载（停用/移除后重新启用需重装）：' + neverNotBundled.join(' ') }));
 
     // 2026-11-20 审计 P1：声明了 bundle 但没装 / 不在 dependencies 时，宿主会**静默跳过**它。
     // 这正是本插件「升级后插件还在不在跑」的核心卖点，评分面此前完全看不见（只有 audit_boot 报）；
