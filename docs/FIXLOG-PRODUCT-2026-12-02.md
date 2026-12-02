@@ -522,3 +522,31 @@ failed to import: ERR_MODULE_NOT_FOUND: Cannot find module '…\profiles\desktop
 **测试**：`test/rules-on-fixture.mjs` 加 3 条（历史有→不报 P1 只报 R14c；本次有→P1 且标题写「本次启动」；旧 facts 回退）；`docs/MATRIX.md` 重生成（40 → 42 条）。
 
 **验收**：全量 **49/49 连跑三轮**。
+
+## 二十一、发版记录（v0.15.0，2026-12-03 01:18 UTC）
+
+按本仓规则发版（`.github/workflows/publish.yml`：**打 tag 即发布**，OIDC 可信发布，不需要 NPM_TOKEN 与 2FA）。
+
+**动作**：
+1. `package.json` `0.14.3` → `0.15.0`（破坏性：工具名 21 → 7 个门面）
+2. CHANGELOG「未发布 — 2026-12-02」定稿为 `## 0.15.0 — 2026-12-03`，并**补上此前缺的四批**（运行时采样、工具数拆分、推式通知、守门人、R1/R7/R14 三条分级调整）——原「未发布」段只写了 A–J，且「仍未做」里还有三项其实已经做了
+3. 规则数 39 → **42**（新增 R1c / R14c / R14d）
+4. `npm test` 49/49 → commit `a31a798` → `git tag v0.15.0` → `git push origin main` → `git push origin v0.15.0`
+
+**CI 结果**：`ci`（main）success · `publish`（v0.15.0）success（publish job + release job 全绿，10 个步骤逐个 success）。
+
+**npm 侧验证**（全部对齐 0.14.3 的验收口径）：
+
+| 检查项 | 结果 |
+|---|---|
+| `dist-tags.latest` | **0.15.0**（不再是 0.14.3） |
+| `_npmUser` | `{"name":"GitHub Actions","email":"npm-oidc-no-reply@github.com","trustedPublisher":{…}}` → **OIDC 发的**，不是 token |
+| attestations | `https://registry.npmjs.org/-/npm/v1/attestations/dsh-healthkit@0.15.0`，`predicateType: slsa.dev/provenance/v1` |
+| `gitHead` | `a31a7986251f3fbb0ca4fd180869db870d59d44e` = **tag 提交**，一位不差 |
+| `dist.shasum` vs 本地 `npm pack` | `b9528d7c3b855df456f1e4997353a30fb93b5029` == `b9528d7c…` **完全一致** |
+
+**GitHub Release**：`v0.15.0` 非 draft、非 prerelease；正文与 CHANGELOG 首段逐行 diff **仅差一个尾随空行**（`awk` 抓段带出的换行被 `--notes` 裁掉，与 0.14.2/0.14.3 的现象一致）。<https://github.com/zuoyunlai/dsh-healthkit/releases/tag/v0.15.0>
+
+**一个观察**：`npm view` 走默认镜像时在发布后 3 分钟内仍报 404 / latest 还是 0.14.3，但**直连 registry API 第一次查询就已经有 0.15.0**。也就是说 0.14.3 记的「传播延迟约 10 分钟」在这台机器上表现为**镜像同步延迟**，不是 registry 本身没上——下次验证优先用 registry API，别用 `npm view` 的默认源判死。
+
+**发版后状态**：本地 `main` 与 `origin/main` 同步；工作区干净；`dist-tags.latest` = 0.15.0。
