@@ -22,7 +22,7 @@ score=9.81/10 (raw 9.81, band 良好, P0=0, retired=3)
 3. [P2] `R16` 同时挂载 5 套记忆/上下文插件，每轮固定注入开销未量化
    → 需宿主内采样每轮注入 token；定主备后关掉其余自动注入
 
-其余 14 条 INFO（不计分，观测用）：`audit_findings` 或 `--findings` 看全量。
+其余 14 条 INFO（不计分，观测用）：`audit mode=findings` 或 `--findings` 看全量。
 ```
 
 ### 动过配置之后：先看「还在不在跑」
@@ -43,7 +43,7 @@ DSH 是插件化的，升级或改配置之后最常见的坏法不是报错，�
 
 ### 坏了怎么救（三步，配置面）
 
-1. **升之前**：`dsh-healthkit --checkpoint`（或 agent 调 `audit_checkpoint`）——快照只收配置面，
+1. **升之前**：`dsh-healthkit --checkpoint`（或 agent 调 `audit_snapshot mode=checkpoint`）——快照只收配置面，
    几个 KB，不含 `node_modules`。
 2. **改完/升完**：`dsh-healthkit --boot`——静态判「这份配置还能不能被加载」。四类真故障在这里报：
    缺 bundle、没声明 `dsh.bundle`（宿主**静默跳过**）、`cordis.patch.yml` 解析不了、补丁 id 重复。
@@ -93,7 +93,7 @@ dsh-healthkit --preflight ./my-plugin      # exit 0 可发 / 1 有警告 / 2 先
 > 做不到还硬做就是编数据。这张表只描述自己代码里真实存在的规则。
 
 ### 两种用法：看状态，还是当 CI 门
-- `audit_check`（或 `--check`）默认是**基线门**：只判「相对上一次快照的新增与回归」，
+- `audit_gate mode=check`（或 `--check`）默认是**基线门**：只判「相对上一次快照的新增与回归」，
   存量问题不阻塞；新增少于 3 条 WARN 时不下判（照 SonarQube 的 fudge 口径），新增 FAIL 永不放过。
   想按绝对状态判，用 `--absolute`。
 - `--check --remediation` 会附一份**有序**修法清单（`[规则号] 修法`），机器可读、缺席时字段不出现。
@@ -106,7 +106,7 @@ dsh-healthkit --preflight ./my-plugin      # exit 0 可发 / 1 有警告 / 2 先
 1. 跑一次体检（会写下待验清单与快照）；
 2. **真去修掉其中一条**；
 3. 重启宿主（插件开机时自动验回）；
-4. 看 `audit_digest` 或面板里的**结论采纳率**——它从 0 变成非 0，这条能力才算被证明过。
+4. 看 `audit mode=digest` 或面板里的**结论采纳率**——它从 0 变成非 0，这条能力才算被证明过。
 
 **它不做什么**（这是它最值钱的部分）：默认不改你的配置、不联网、不上传会话、不替你装/卸插件、
 不提供「一键修复」——`cordis.patch.yml` 是整段替换，写错一个字段配置面就塌，而 82% 的发现
@@ -139,31 +139,21 @@ dsh plugin --profile <profile> add link:/path/to/dsh-healthkit
 开发期用 `link:`（符号链接，改源码重启宿主即生效）。`file:` 是拷贝，改源码不生效，
 得 `dsh plugin --profile <profile> install --force` 重装。装完重启宿主一次。
 
-## 21个工具（查手册用，不必先读）
+## 7 个工具（一个工具一组 mode，查手册用，不必先读）
+
+> 2026-12-02 起工具面从 21 个折成 7 个：同一个工具用 `mode` 表达切面。原来 21 段描述
+> 每轮常驻约 6,900 字符，且 run / findings / plan / digest / triage 语义边界模糊；
+> 现在选择从「哪个工具」变成「哪个 mode」。
 
 | 工具 | 干什么 |
 | --- | --- |
-| `audit_run` | 只读体检：总分、分档、P0/P1/P2 条数与清单（只读指不碰被检对象；记账本与快照可 record=false 关） |
-| `audit_report` | 同上，并把完整 Markdown 报告写成文件（缺省落本会话工作区 `AUDIT-<日期>.md`） |
-| `audit_clean` | 清理可再生垃圾：默认只预览，执行先移入回收区，7 天内可还原 |
-| `audit_trend` | 分数历史：次数、最新分与变化、均值、最好/最差、P0 未关、sparkline |
-| `audit_digest` | 差异驱动的周报摘要：与上次相比变了什么、上次说该修的现在怎样；没变化就一句话 |
-| `audit_feedback` | 首次价值信号：这条发现我原先知不知道（只记本机、不外发），用来算首次价值率 |
-| `audit_findings` | 问题清单（按严重度排序，带指纹与修法），可按 severity 过滤 |
-| `audit_explain` | 解释某一条：维度、证据、测到的值、置信度、修法 |
-| `audit_plan` | 处置顺序：先分「故障处置」（影响加载/启动，必须处理）与「配置优化」（可保留现状），再按影响而非涨分排；不给「必须修到满分」的暗示 |
-| `audit_triage` | 按症状进入诊断：工具不见 / 起不来 / 装了没生效 / 吃 token / 磁盘 → 对应规则与下一步命令（只编排，不新增判据） |
-| `audit_export` | 脱敏求助材料：版本、采集时间、结论、故障处置、覆盖缺口、复现命令；路径/用户名/密钥/邮箱已脱敏，不写盘不上传 |
-| `audit_trim` | 装载面瘦身：服务插件数与 profile 最大 bundles 的配比（基线非上限）、同能力多实现、记忆插件叠放，给主备候选 |
-| `audit_capabilities` | 能力域矩阵：20 个域 × 六态（有/多/冲突/失效/无/未知），每缺口给四级补救阶梯 |
-| `audit_retire` | 误报记档（原因必填），之后不再计分；action=restore 撤销记档 |
-| `audit_diff` | 跨次差异归因：新增了什么、真修好了什么、哪些只是被退役（不算修好） |
-| `audit_verify` | 跨重启验回：上次体检说该修的，修好了没、有没有把别的东西搞坏（只报告不修） |
-| `audit_check` | CI 门禁形态：PASS/WARN/FAIL 三值 + 退出码 0/1/2（与 dsh-plugin-doctor 同契约） |
-| `audit_boot` | 预启动静态探针：改完配置先跑它，判「还能不能被加载」（缺 bundle / 没声明 `dsh.bundle` 会被宿主静默跳过 / patch 解析不了 / 补丁 id 重复） |
-| `audit_checkpoint` | 把 profile 配置文件存成快照（**配置还能用的时候建**，出事时才有得回） |
-| `audit_rollback` | 把配置写回某份快照（需 confirm；写回前自动再打一份，sha256 不符就跳过） |
-| `audit_recommend` | 能力域推荐源：20 域的补救阶梯与「去哪找」（不联网、不给包名） |
+| `audit` | 体检与现状：`mode=run` 总分/分档/P0-P1-P2（默认）、`findings` 问题清单、`explain` 解释一条、`plan` 处置顺序、`triage` 按症状诊断、`trend` 分数历史、`digest` 与上次相比变了什么、`feedback` 首次价值信号 |
+| `audit_gate` | 门禁与探针：`check` CI 三值契约（PASS/WARN/FAIL + 退出码 0/1/2，默认基线门）、`boot` 预启动静态探针（判「还能不能被加载」，不 spawn 宿主） |
+| `audit_snapshot` | 快照与验回：`checkpoint` 存配置快照（配置还能用时建）、`rollback` 写回（需 confirm，写回前自动再打一份）、`verify` 跨重启验回、`diff` 跨次差异归因 |
+| `audit_clean` | 清理可再生垃圾：`preview` 只预览（默认）、`apply` 执行（先移入回收区，7 天内可还原）、`list`/`restore`/`purge` 管回收区 |
+| `audit_capabilities` | 能力与装载面：`matrix` 20 域 × 六态（默认）、`trim` 装载面瘦身、`recommend` 四级补救阶梯 |
+| `audit_report` | 交付物：`md` 写完整 Markdown 报告（缺省落会话工作区 `AUDIT-<日期>.md`）、`export` 脱敏求助材料（不写盘不上传） |
+| `audit_retire` | 记档：`retire` 从计分摘除（原因必填；`kind=false-positive` 误报 / `accepted` 知情接受；`includeRelated` 连带同规则）、`restore` 撤销、`list` 列候选 |
 
 不想用工具、只想在终端跑：
 
@@ -222,8 +212,8 @@ P0 会封顶总分（≥1 条封 5.0，≥3 条封 4.0）——所以分数涨�
 
 ## 现状
 
-R1–R25 + R1b/R2b 全跑；47 组测试全绿（Windows、WSL、CI 的 node 20/22 四份环境）：夹具回归、不变量、
-报告落点 8/8、版本号守卫、数据目录迁移守卫 4/4、工具形状（21 个）、面板路由与回环守卫、
+R1–R25 + R1b/R2b 全跑；49 组测试全绿（Windows、WSL、CI 的 node 20/22 四份环境）：夹具回归、不变量、
+报告落点 8/8、版本号守卫、数据目录迁移守卫 4/4、工具形状（21 个）、**output 契约（21 个工具的 execute 返回值逐个过自己的 schema）**、面板路由与回环守卫、
 `apply()` 注入路径（假 ctx 跑出 21 工具 + 4 路由 + 重复回调不重复挂）、能力域矩阵、误报退役区、
 降级 9 场景、快照差分、可移植性、本地依赖 P0、跨重启验回、JSON 报告三值契约、能力域推荐源、
 回收区符号链接、**清理护栏 8×3 矩阵**、**坏 profile 上报**、**评分数学**、**事实缓存**、

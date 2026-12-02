@@ -1,5 +1,55 @@
 # CHANGELOG
 
+## 未发布 — 2026-12-02
+
+**工具面 21 → 7 + 22 条缺陷修订**（真机跑完 21 个工具后的反哺批；逐条证据见 `docs/FIXLOG-PRODUCT-2026-12-02.md`）。
+7 个门面 / 27 个 mode，测试 49 组，39 条规则。**破坏性变更**：工具名变了，见下方「工具面」。
+
+### 工具面（破坏性）
+
+- **21 → 7 个工具，用 `mode` 表达切面**：`audit`（run/findings/explain/plan/triage/trend/digest/feedback）、
+  `audit_gate`（check/boot）、`audit_snapshot`（checkpoint/rollback/verify/diff）、`audit_clean`
+  （preview/apply/list/restore/purge）、`audit_capabilities`（matrix/trim/recommend）、`audit_report`（md/export）、
+  `audit_retire`（retire/restore/list）。**旧名（`audit_run` 等）不再存在**。
+  原实现零改动：`src/facades.mjs` 只做分派与统一外壳 `{ ok, mode, summary }`。
+  描述+参数 6,943 → 5,242 字符（-24%），工具数 -66%；契约强度不降——`test/output-contract.mjs`
+  按 mode 逐项用**原工具** schema 校验返回值（207 断言）。
+- 顺带修 `audit_capabilities` 的 `ok: b.present`（0.8.5 的 number 兼容字段）与门面 `ok: boolean` 的冲突。
+
+### 缺陷修订（按批次）
+
+- **A · P0 契约**：`audit_run` 的 `topActions` 由 number 改 array（真宿主里每次调用都报
+  `value.topActions must be an array`）；新增 `test/output-contract.mjs`。顺带：`audit_boot` 在
+  `profiles/` 为空时 `renderBoot` 读 `unknown.join` 抛错（全新安装调探针必炸）。
+- **B · 事实同源**：权限档位改 per-profile（此前 desktop 的 danger-full-access 被 web 覆盖成
+  workspace-write）；能力域的「模型路由缺压缩策略」不再判失效、「未发现成本记账」改 missing；
+  R3c/R3d 补 `profile` 指纹（两条不再撞成 `R3c`）；`FAULT_RULES` 补 R1、R25；占位 mtime（1985）
+  不再算成「最老文件 41 年」；大目录 walk 深度 5 → 8（220 MB 不再报成 54 MB）。
+- **C · 披露与门禁**：`audit_check` 的列表与修法收敛到 `renderCheckLines`（工具面此前读不存在的
+  `c.suppressed`，存量全被列出）；修法拆「本次新增 / 存量」；`--disclose` 抹掉 SVG/XHTML 命名空间
+  （30 个插件里 5 个曾被判「明文外联 www.w3.org」）、红线继承最低确定性并标 heuristic；
+  「测了、没有」不再被当成「测不了」（R11 不再让不装成本记账的用户 CI 永远 exit 1）。
+- **D · 自家卫生**：`audit_clean preview` 列出过期回收区（本机实测 220 MB / 7,109 文件此前从不出现在
+  可清理清单里）；趋势只统计人类/自动化触发（agent 顺手跑的不再污染曲线），文案「近 7 次」→「近 7 天」；
+  `--digest` 的「第二次运行 还没有」补成完整句。
+- **E · 最小设计调整**：verify 对 `stillThere` 算「已减轻（91 → 6）」；记档分
+  `kind=false-positive | accepted`（Sonar 的误报 vs 知情接受）；`audit_triage` 接 boot 探针
+  （补丁 id 重复这类原因此前到不了「工具不见了」的诊断路径）；网页面板「服务插件 / 上限」→「基线」。
+- **F · 判据形状化**：R13/R6/R7 不再按 patch entry id 硬匹配（`llm-pi-ai` / `compaction-basic` /
+  `agent-default-model` / `permission`），改按 config 形状识别——用户换插件后规则不再静默不跑；
+  连带退役做成显式开关 `includeRelated`（默认仍只静音点名的那一条）。
+
+### 测试与文档
+
+- 测试 47 → **49 组**：新增 `test/output-contract.mjs`（门面 × mode 契约）与 `test/runtime.mjs`（运行时采样）；`tools-shape` / `output-contract` 重写为门面视角；
+  `docs-drift` 的「工具表行数」「标题」正则允许裸 `audit` 与「7 个工具」。
+- README 工具表 21 行 → 7 行；SECURITY.md / COMPLEMENTARY.md 的旧工具名同步。
+
+### 仍未做（产品方向，非缺陷）
+
+- 推式通知（升级后冒芯片）、接宿主运行时信号（plugin status / tokenMeter）、
+  从「整机体检打分」转「配置变更守门人」。
+
 ## 0.14.3 — 2026-11-22
 
 判据口径批（backlog B1–B4，全部来自真机复跑时对不上号的两个数）。21 个工具，测试 47 组，39 条规则。

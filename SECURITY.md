@@ -7,7 +7,7 @@
 
 **它读、它记、它报告；它不联网、不装不卸插件、不看你的会话内容。**
 默认情况下它**不动你的配置**——唯一例外是你显式要求回滚（`--rollback <id> --yes` /
-`--recover --yes` / 工具 `audit_rollback` 且 `confirm: true`），那会把快照里的 profile
+`--recover --yes` / 工具 `audit_snapshot mode=rollback` 且 `confirm: true`），那会把快照里的 profile
 配置文件写回（细则见下面「恢复面的动作面」）。
 
 会动文件的能力只有两组，都带护栏：
@@ -45,7 +45,7 @@
 | 待验清单 | `dsh-healthkit/verify/pending-verify.json`（及 `last.json`） | 同上 |
 | 误报退役记档 | `dsh-healthkit/retirements.json` | `--unretire` 撤销 |
 | bundle 索引缓存 | `dsh-healthkit/bundle-index.json` | `--probe-all` 才会重建 |
-| 首次价值信号 | `dsh-healthkit/feedback.jsonl` | 只有你调 `audit_feedback` 才写 |
+| 首次价值信号 | `dsh-healthkit/feedback.jsonl` | 只有你调 `audit mode=feedback` 才写 |
 | 清理回收区 | `dsh-healthkit/trash/<批次>/` | 只有 `--clean-apply` 才写 |
 | 报告文件 | 会话工作区 `AUDIT-<日期>.md`（或 `--out`；取不到工作区才退到 `dsh-healthkit/reports/`） | 只有 `audit_report` / 无 `--json` 的 CLI 才写 |
 
@@ -57,8 +57,8 @@
 
 | 命令 | 做什么 | 护栏 |
 | --- | --- | --- |
-| `--checkpoint` / `audit_checkpoint` | 把 profile 的 6 个配置文件拷进 `dsh-healthkit/checkpoints/<id>/` | 只收白名单文件名（`package.json`、`cordis.patch.yml`、`cordis.patch.yaml`、`cordis.yml`、`pnpm-workspace.yaml`、`agent.cordis.yml`）；**不收 `.npmrc`/`.env` 这类可能带凭据的文件**；单文件 >2MB 跳过 |
-| `--rollback <id> --yes` / `audit_rollback(confirm:true)` | 把快照写回 profile | ① 写回前**自动给当前状态再打一份快照**（回滚错了还能回来）；② 只写清单里出现过的白名单文件名；③ 每个文件校验 sha256，不符即跳过；④ 非法批次名/`..` 一律拒；⑤ 没有 `--yes` / `confirm:true` 时只报告不动手 |
+| `--checkpoint` / `audit_snapshot mode=checkpoint` | 把 profile 的 6 个配置文件拷进 `dsh-healthkit/checkpoints/<id>/` | 只收白名单文件名（`package.json`、`cordis.patch.yml`、`cordis.patch.yaml`、`cordis.yml`、`pnpm-workspace.yaml`、`agent.cordis.yml`）；**不收 `.npmrc`/`.env` 这类可能带凭据的文件**；单文件 >2MB 跳过 |
+| `--rollback <id> --yes` / `audit_snapshot mode=rollback, confirm:true` | 把快照写回 profile | ① 写回前**自动给当前状态再打一份快照**（回滚错了还能回来）；② 只写清单里出现过的白名单文件名；③ 每个文件校验 sha256，不符即跳过；④ 非法批次名/`..` 一律拒；⑤ 没有 `--yes` / `confirm:true` 时只报告不动手 |
 | `--recover --yes` | 探针判「起不来」时回滚到最新快照 | 探针通过时**不动作**；没有快照时明说而不是空转；回滚后重新探针并如实报告是否真救回来 |
 | `--boot` | 只读探针 | 不 spawn 宿主、不执行插件代码、不联网；判不了的三件事（宿主版本兼容、插件运行时抛错、端口占用）显式列出 |
 

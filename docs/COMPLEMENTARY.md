@@ -31,7 +31,7 @@
 本插件按**同一形态**提供：
 
 - CLI：`dsh-healthkit --check` → 三值契约信封，退出码 0/1/2；
-- 工具：`audit_check` → 同样的信封（`ok` / `contract` / `exit` / 三态计数 / 问题清单）；
+- 工具：`audit_gate mode=check` → 同样的信封（`ok` / `contract` / `exit` / 三态计数 / 问题清单）；
 - 信封字段与 doctor 对齐：`{ ok, contract, checks[], doctor:{...}, target:{...} }`。
 
 映射规则：
