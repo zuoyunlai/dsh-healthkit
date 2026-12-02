@@ -1,9 +1,9 @@
 # CHANGELOG
 
-## 未发布 — 2026-12-02
+## 0.15.0 — 2026-12-03
 
-**工具面 21 → 7 + 22 条缺陷修订**（真机跑完 21 个工具后的反哺批；逐条证据见 `docs/FIXLOG-PRODUCT-2026-12-02.md`）。
-7 个门面 / 27 个 mode，测试 49 组，39 条规则。**破坏性变更**：工具名变了，见下方「工具面」。
+**工具面 21 → 7 + 22 条缺陷修订 + 运行时信号 + 变更守门人**（真机跑完 21 个工具后的反哺批；逐条证据见 `docs/FIXLOG-PRODUCT-2026-12-02.md`）。
+7 个门面 / 27 个 mode，测试 49 组，42 条规则。**破坏性变更**：工具名变了，见下方「工具面」。
 
 ### 工具面（破坏性）
 
@@ -39,16 +39,54 @@
   `agent-default-model` / `permission`），改按 config 形状识别——用户换插件后规则不再静默不跑；
   连带退役做成显式开关 `includeRelated`（默认仍只静音点名的那一条）。
 
+### 运行时信号与变更守门人（批次 G–J）
+
+- **运行时采样**：`audit` 加 `live` 参数——在真实会话上走 `exec.agent.id` →
+  `sessions.get` → `tokenMeter` / `session.toolHistory()`，把 R15/R16 从 UNKNOWN 升级为
+  MEASURED。实测（本机 189 个工具）：每轮固定注入 ≈ 17,718 tokens、上下文压力 691K / 1M、
+  `measure` 命中缓存时采样只花 5 ms。结果留档 `runtime-last.json`，`findings`/`plan` 也能读到
+  （≤30 分钟新鲜度，标 `stale` 并写明「上次 live 采样 N 分钟前」）。
+- **工具数拆官方/第三方**：一个总数会让人以为「插件太多」，而官方基线占三成。新增
+  `config/official-tools.json`（58 条宿主内置工具名，标 `forDsh: 0.2.2-rc.5`）+
+  `classifyTools`，实测 189 = 官方 58 + 第三方 131；R15 文案改「本会话第三方工具 131 个
+  （官方基线 58 个）」。漏判方向保守（官方误算进第三方，不会低估第三方）。
+- **推式通知第一层**：`collectBadge()` 加 `change`（开机验回摘要：`fixed` / `stillThere` /
+  `muted` / `regressions`）与 `chip`（`regress > p0 > fixed` 的优先级在 Host 判，`muted` 不敲门）；
+  侧栏标签从「P0 N」扩到「↑N 回归 / ✓N 修好」。
+- **变更守门人**：面板首屏三行——上次变更（最近快照 + 当时的 boot/分数）/ 现状（boot 静态探针）/
+  回滚点；`audit_snapshot mode=checkpoint` 记 `baseline`，面板出「当时 → 现在」对比；
+  网页面板与原生侧栏面板同步。
+
+### 判据分级调整（用户提问驱动的三条）
+
+- **「装了未启用」不再判 P1**：R1 从 P1 降 P2，语义收窄为「从未在任何 profile 启用」；
+  新增 R1c（INFO）「本 profile 未启用、其他 profile 在用：符合多 profile 配置」；
+  移出 `FAULT_RULES`——它不影响能不能加载，真故障是同族的 R25（声明了 bundle 但没装）。
+- **用户自设的安全配置只提醒、不判修订**：R7a（`danger-full-access` + `approval: never`）
+  从 P0 降 P2 + `advisory`，R7b / R8 / R10 / R7 同理——不计分、不进「必须处理」、不封顶、
+  门禁判 PASS，但仍在问题清单里可见。**P0 不再封顶**，本机分数 5.00 → 8.40。
+  计数同步：P0/P1/P2 不再含 advisory，另给「建议项 N（不计分）」；矩阵严重度列标〔提醒〕。
+  保留判罚的：R9（密钥放错地方，配置错误）、R8「判不了档位」（采集限制）。
+- **R14 按启动段判**：原实现数整个日志的累计 stand-in（本机 13 次），但最晚一条是 24 小时前、
+  之后两次启动干净——健康状态下也一直报 P1「13 次」。改为只认「最后一次 `dsh-unlag loaded`
+  之后」的 stand-in；历史降为 R14c/R14d（INFO，写明最近一次时间）。R14b 同步。
+  旧 facts 没有分段字段时回退全量（宁可误报不漏报，该缓存只活 60 秒）。
+
 ### 测试与文档
 
-- 测试 47 → **49 组**：新增 `test/output-contract.mjs`（门面 × mode 契约）与 `test/runtime.mjs`（运行时采样）；`tools-shape` / `output-contract` 重写为门面视角；
+- 测试 47 → **49 组**：新增 `test/output-contract.mjs`（门面 × mode 契约）与 `test/runtime.mjs`（运行时采样 + 合并 + 留档 + 官方/第三方拆分）；`tools-shape` / `output-contract` 重写为门面视角；
   `docs-drift` 的「工具表行数」「标题」正则允许裸 `audit` 与「7 个工具」。
-- README 工具表 21 行 → 7 行；SECURITY.md / COMPLEMENTARY.md 的旧工具名同步。
+- 新增 `docs/FIXLOG-PRODUCT-2026-12-02.md`：22 条核实台账、五轮执行台账、两次重启验收（含 live 采样首次实测）、核证台账修正。
+- README 工具表 21 行 → 7 行；SECURITY.md / COMPLEMENTARY.md 的旧工具名同步；README 补「你自己选的安全配置只提醒、不扣分」。
 
 ### 仍未做（产品方向，非缺陷）
 
-- 推式通知（升级后冒芯片）、接宿主运行时信号（plugin status / tokenMeter）、
-  从「整机体检打分」转「配置变更守门人」。
+- 真正的「主动推」：宿主没有给插件的通知/事件面，chip 仍是页面加载时问一次 `/api/badge`。
+- R12 的运行时核对：它扫的是 `*Model` 键（含 image-gen 的 `seedreamModel`），与「LLM 运行时的
+  provider/model」不是同一语义，强行核对会造出新误报。
+- 文件 watcher 自动体检：每次改 patch 都跑全量，噪音与成本都远大于价值，只做了文案引导。
+- `already not running` 且该包仍被声明的情况：R14 只看 stand-in、R14b 只看 newly，都不覆盖它
+  （本机曾有一条 `mkt-tool-wsl` 历史残留，现已从 bundles/dependencies 移除）。
 
 ## 0.14.3 — 2026-11-22
 
