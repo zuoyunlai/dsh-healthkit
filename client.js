@@ -22,7 +22,12 @@ window.__ModuleLoader__.load({
       zh: {
         title: '体检', refresh: '刷新', loading: '读取中…', retry: '重试', error: '面板出错：',
         readOnly: '只读', issues: '问题清单（点开看根因与修法）', plan: '修复顺序',
-        advice: '优化建议', retired: '已退役', dim: '维度', at: '位置', evidence: '证据',
+        // 2026-12-02 反哺 #26：守门人首屏三行
+        gateChanged: '上次变更', gateNow: '现状', gateRollback: '回滚点',
+        gateNoCheckpoint: '还没有快照——改配置前先跑 audit_snapshot mode=checkpoint',
+        gateRollbackNone: '无（先建一份快照）', gateRollbackOk: ' 可用',
+        bootOk: '配置可加载', bootBad: '静态看起不来', gateBlockers: ' 个阻断项', gateWarnings: ' 个警告',
+        advice: '优化建议', retired: '已退役', accepted: '知情接受', dim: '维度', at: '位置', evidence: '证据',
         measured: '测到的值', fix: '怎么修', noFix: '该规则没有固定修法，按证据自行判断',
         advisory: '建议项（不计分）', confidence: '置信度', score: '总分', band: '分档',
         open: '未解决', cleanable: '可清理', plugins: '插件数 / 基线', trend: '最新分',
@@ -51,11 +56,19 @@ window.__ModuleLoader__.load({
         timelineRow: '新增 {a} / 真修好 {b} / 被静音 {c}',
         p0Tip: '上次体检发现 {n} 个 P0（点开面板先解这些封顶项）',
         p0Chip: 'P0 {n}',
+        chipRegress: '↑{n} 回归',
+        chipRegressTip: '这次重启后新冒出 {n} 条 P0/P1 —— 点开面板看是哪几条',
+        chipFixed: '✓{n} 修好',
+        chipFixedTip: '上次体检说该修的，这次重启后真修好了 {n} 条',
       },
       en: {
         title: 'Checkup', refresh: 'Refresh', loading: 'Loading…', retry: 'Retry', error: 'Panel error: ',
         readOnly: 'read-only', issues: 'Findings (expand for root cause)', plan: 'Fix order',
-        advice: 'Suggestions', retired: 'Retired', dim: 'Dimension', at: 'Location', evidence: 'Evidence',
+        gateChanged: 'Last change', gateNow: 'Now', gateRollback: 'Rollback point',
+        gateNoCheckpoint: 'No snapshot yet — run audit_snapshot mode=checkpoint before editing config',
+        gateRollbackNone: 'none (take a snapshot first)', gateRollbackOk: ' available',
+        bootOk: 'config loads', bootBad: 'won’t boot (static)', gateBlockers: ' blockers', gateWarnings: ' warnings',
+        advice: 'Suggestions', retired: 'Retired', accepted: 'Accepted', dim: 'Dimension', at: 'Location', evidence: 'Evidence',
         measured: 'Measured', fix: 'Fix', noFix: 'No canned fix — judge from evidence',
         advisory: 'advisory', confidence: 'confidence', score: 'Score', band: 'Band',
         open: 'Open', cleanable: 'Cleanable', plugins: 'Plugins / baseline', trend: 'Latest',
@@ -75,6 +88,10 @@ window.__ModuleLoader__.load({
         timelineRow: '+{a} / fixed {b} / muted {c}',
         p0Tip: 'Last checkup found {n} P0 — open the panel to clear the score cap first',
         p0Chip: 'P0 {n}',
+        chipRegress: '↑{n} new',
+        chipRegressTip: '{n} new P0/P1 appeared after the last restart — open the panel to see them',
+        chipFixed: '✓{n} fixed',
+        chipFixedTip: '{n} of the findings flagged last time were actually fixed after this restart',
         stable: 'Steady at {a}–{b} over {n} runs',
         infoGroup: '{n} more INFO findings (not scored)',
         scored: '{a} scored / {b} total',
@@ -121,18 +138,32 @@ window.__ModuleLoader__.load({
           .catch(function () { publishBadge({ hasRun: false, p0: 0 }); });
       } catch (e) { publishBadge({ hasRun: false, p0: 0 }); }
     }
-    function useAlertP0() {
-      const [p0, setP0] = useState(function () {
-        return shared.badge && typeof shared.badge.p0 === 'number' ? shared.badge.p0 : 0;
-      });
+    // 2026-12-02 反哺 #24：chip 只负责「按 kind 选文案」，优先级判定在 Host
+    // （collectBadge 的 chip.kind：regress > p0 > fixed；不报 muted）。
+    function chipOf(b, lang) {
+      if (!b || !b.chip || !b.chip.kind) return null;
+      const n = typeof b.chip.n === 'number' ? b.chip.n : 0;
+      if (!n) return null;
+      const fill = function (tpl) { return String(tpl).replace('{n}', String(n)); };
+      const MAP = {
+        regress: { text: lang.chipRegress, tip: lang.chipRegressTip, color: C.bad },
+        p0: { text: lang.p0Chip, tip: lang.p0Tip, color: C.bad },
+        fixed: { text: lang.chipFixed, tip: lang.chipFixedTip, color: C.ok },
+      };
+      const m = MAP[b.chip.kind];
+      if (!m) return null;
+      return { text: fill(m.text), tip: fill(m.tip), color: m.color };
+    }
+    function useAlert(lang) {
+      const [chip, setChip] = useState(function () { return chipOf(shared.badge, lang); });
       useEffect(function () {
         askBadge();
-        const fn = function (b) { setP0(b && typeof b.p0 === 'number' ? b.p0 : 0); };
+        const fn = function (b) { setChip(chipOf(b, lang)); };
         shared.subs.add(fn);
         if (shared.badge) fn(shared.badge);
         return function () { shared.subs.delete(fn); };
-      }, []);
-      return p0;
+      }, [lang]);
+      return chip;
     }
 
     // 语言检测：只认宿主 locale 服务的真实契约。
@@ -546,6 +577,48 @@ window.__ModuleLoader__.load({
       return C.bad;
     }
 
+    // 2026-12-02 反哺 #26（守门人第 1 步）：三行回答「上次变更 / 现状 / 回滚点」。
+    // 数据来自 panel payload 的 gate 段（Host 侧算好），client 只渲染。
+    function gateCard(d, lang) {
+      const g = d.gate;
+      if (!g) return null;
+      const rows = [];
+      const whenOf = function (iso) {
+        try { return stamp({ at: iso }); } catch (e) { return String(iso || ''); }
+      };
+      if (g.lastCheckpoint) {
+        const cp = g.lastCheckpoint;
+        const ch = g.change;
+        let detail = cp.id + (cp.reason ? '（' + cp.reason + '）' : '') + ' · ' + whenOf(cp.at) + ' · ' + fmt(cp.files) + ' 个文件';
+        if (ch) {
+          detail += ' · 当时 ' + (ch.bootBefore ? lang.bootOk : lang.bootBad) +
+            (typeof ch.scoreBefore === 'number' ? ' / ' + fmt(ch.scoreBefore, 2) : '') +
+            ' → 现在 ' + (ch.bootAfter ? lang.bootOk : lang.bootBad) +
+            (typeof ch.scoreNow === 'number' ? ' / ' + fmt(ch.scoreNow, 2) : '');
+        }
+        rows.push([lang.gateChanged, detail]);
+      } else {
+        rows.push([lang.gateChanged, lang.gateNoCheckpoint]);
+      }
+      const b = g.boot || {};
+      let nowTxt = b.canBoot ? lang.bootOk : lang.bootBad;
+      if (b.blockers) nowTxt += ' · ' + fmt(b.blockers) + lang.gateBlockers;
+      if (b.warnings) nowTxt += ' · ' + fmt(b.warnings) + lang.gateWarnings;
+      if (b.firstBlocker) nowTxt += '：' + b.firstBlocker.code + (b.firstBlocker.profile ? '（' + b.firstBlocker.profile + '）' : '');
+      rows.push([lang.gateNow, nowTxt]);
+      rows.push([lang.gateRollback, g.lastCheckpoint ? g.lastCheckpoint.id + lang.gateRollbackOk : lang.gateRollbackNone]);
+      return h('div', {
+        style: {
+          border: '1px solid ' + C.line, borderRadius: RADIUS.card, background: C.card,
+          padding: '9px 11px', marginBottom: 8,
+        },
+      }, rows.map(function (r, i) {
+        return h('div', { key: i, style: { display: 'flex', gap: 8, alignItems: 'baseline', margin: '3px 0' } },
+          h('span', { style: { minWidth: 58, flex: 'none', fontSize: FS.tiny, color: C.dim } }, r[0]),
+          h('span', { style: { fontSize: FS.small, color: C.fg, wordBreak: 'break-word' } }, r[1]));
+      }));
+    }
+
     // 英雄卡：面板最重要的一件事得有压倒性的地位（原先是 17px，和「47.6 MB」同级）。
     function heroCard(d, lang, sevRow, gap, bands) {
       const color = bandColor(typeof d.score === 'number' ? d.score : NaN, bands);
@@ -923,10 +996,14 @@ window.__ModuleLoader__.load({
           },
         },
           h('summary', { style: { cursor: 'pointer', fontSize: FS.body, color: C.dim } },
-            lang.retired + ' ' + fmt(d.retiredList.length)),
+            lang.retired + ' ' + fmt(d.retiredList.length)
+              + (d.retiredList.some(function (x) { return x.kind === 'accepted'; })
+                ? ' · ' + lang.accepted + ' ' + fmt(d.retiredList.filter(function (x) { return x.kind === 'accepted'; }).length)
+                : '')),
           h('div', { style: { marginTop: 6 } }, d.retiredList.map(function (x, i) {
+            // 2026-12-02 反哺 #12：误报与「知情接受」分开显示，后者不是错误。
             return h('div', { key: i, style: { fontSize: FS.small, color: C.dim, marginTop: 3 } },
-              x.ruleId + ' · ' + x.title);
+              x.ruleId + ' · ' + x.title + (x.kind === 'accepted' ? ' [' + lang.accepted + ']' : ''));
           })))
         : null;
 
@@ -947,6 +1024,8 @@ window.__ModuleLoader__.load({
       },
         header,
         errorBar,
+        // 2026-12-02 反哺 #26：先回答「上次动了什么 / 现在能不能起 / 回滚点在哪」，分数降到第二屏。
+        gateCard(d, lang),
         heroCard(d, lang, sevRow, gap, d.bands),
         h('div', { style: { fontSize: FS.body, color: C.fg, marginTop: 8 } }, d.headline || ''),
         h('div', { style: { fontSize: FS.tiny, color: C.dim, marginTop: 2 } }, '更新 ' + stamp({ at: d.at })),
@@ -971,19 +1050,19 @@ window.__ModuleLoader__.load({
 
     function TitleSpan(props) {
       const lang = props.lang || I18N.zh;
-      // B6：标签上带 P0 chip —— 面板没打开也能看见「上次体检有封顶项」。
-      const p0 = useAlertP0();
+      // B6 + 2026-12-02 #24：标签 chip —— 面板没打开也能看见「这次重启的结论」。
+      const chip = useAlert(lang);
       return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
-        h(HealthkitIcon, { size: 16, alert: p0 > 0, title: String(lang.p0Tip).replace('{n}', String(p0)) }),
+        h(HealthkitIcon, { size: 16, alert: !!(chip && chip.color === C.bad), title: chip ? chip.tip : lang.title }),
         h('span', { style: { fontSize: 12 } }, lang.title),
-        p0 > 0
+        chip
           ? h('span', {
-            title: String(lang.p0Tip).replace('{n}', String(p0)),
+            title: chip.tip,
             style: {
               fontSize: 10, fontWeight: 700, lineHeight: '14px', padding: '0 4px', borderRadius: 7,
-              color: '#fff', background: C.bad, fontVariantNumeric: 'tabular-nums', flex: 'none',
+              color: '#fff', background: chip.color, fontVariantNumeric: 'tabular-nums', flex: 'none',
             },
-          }, String(lang.p0Chip).replace('{n}', String(p0)))
+          }, chip.text)
           : null);
     }
 

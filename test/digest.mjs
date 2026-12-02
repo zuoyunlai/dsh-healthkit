@@ -94,6 +94,16 @@ ok('CLI 必须支持 --source 与 --no-record', /--source/.test(binSrc) && /no-r
   void lastPath;
 }
 
+// 2026-12-03：首屏文案里的「看全量」必须指向新门面。工具面折成 7 个后还写 `audit_findings`，
+// 等于自己制造「工具不见了」的抱怨。
+{
+  const mixed = mockResult([F('R10', 'P2'), F('R11', 'INFO')], 9.0);
+  const fr = renderFirstScreen(mixed, { limit: 1 }).lines.join('\n');
+  ok('首屏「看全量」指向 audit mode=findings', /audit mode=findings/.test(fr), fr);
+  ok('首屏不再出现旧工具名 audit_findings', !/`audit_findings`/.test(fr), fr);
+  ok('「其余」不再出现「其余 另有」重复', !/其余\s*另有/.test(fr), fr);
+}
+
 fs.rmSync(home, { recursive: true, force: true });
 delete process.env.DSH_HEALTHKIT_NO_CACHE;
-console.log('digest: 通过（' + n + ' 项断言 · 首屏结论化 + 差异周报 + 待验清单 + R17 出口 + CLI 接线）');
+console.log('digest: 通过（' + n + ' 项断言 · 首屏结论化 + 差异周报 + 待验清单 + R17 出口 + CLI 接线 + 门面文案）');

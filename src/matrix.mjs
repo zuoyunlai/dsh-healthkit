@@ -32,12 +32,17 @@ export const CLEAN_COVERED = { R4: '.bak/副本堆积', R17: '大目录', R18: '
 //   hygiene —— 清洁度、声明一致性、成本口径（可以保留现状，不要为了分数去改）
 // 判据刻意保守：只有当一条规则的失败会改变「能不能跑」时才进 fault。
 export const FAULT_RULES = {
+  // 2026-12-02 反哺 #7：按本表自己的定义（「失败会改变能不能跑」），R1 与 R25 本该在内——
+  // R25 的标题就是「宿主会静默跳过」（0.14.1 新增规则时漏加），R1「装了但未启用」= 插件不生效，
+  // 正是 README 定位句「插件还在不在跑」的那个场景；此前被归到「配置优化｜可保留现状」。
+  R1: '装了但未挂载（插件不生效；已按停用记录分流的走 R1b 不在此列）',
   R2c: '配置文件解析不出（本插件的能力缺口也在内）',
   R14: '装载日志出现 stand-in module',
   R14b: '装载日志出现 newly not running',
   R22: 'file:/link: 依赖目标不存在',
   R23: 'bundle 未声明 dsh.bundle（宿主静默跳过）',
   R24: 'profile 未被体检（报告残缺）',
+  R25: '声明的 bundle 未安装或不在依赖里（宿主会静默跳过）',
 };
 export function isFaultRule(ruleId) { return Object.prototype.hasOwnProperty.call(FAULT_RULES, ruleId); }
 

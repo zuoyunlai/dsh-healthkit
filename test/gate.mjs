@@ -6,7 +6,7 @@
 // 修后规则：只判「相对基线新增 + 回归」；新增 FAIL 永远 exit 2；新增 WARN 少于 3 条时
 // 不下判（fudge，照 SonarQube 的做法避免小改动被不成比例地判死）；无基线时退回绝对门并明说。
 import assert from 'node:assert/strict';
-import { buildGateEnvelope, buildCheckEnvelope, GATE_FUDGE_MIN } from '../src/report-json.mjs';
+import { buildGateEnvelope, buildCheckEnvelope, renderCheckLines, GATE_FUDGE_MIN } from '../src/report-json.mjs';
 
 let n = 0;
 function ok(name, cond, detail) {
@@ -92,4 +92,32 @@ const mk = (findings, score) => ({
   void f0;
 }
 
-console.log('gate: 通过（' + n + ' 项断言 · 基线门/fudge/存量豁免/fresh/契约字段/UNKNOWN）');
+// ⑦ 2026-12-02 反哺 #2：修法必须跟「新增」对齐。
+// 修前 audit_check 的列表读的是不存在的 `c.suppressed`（存量全列出来），修法走全量 findings
+// （8 条里 7 条不在列表里）。现在：列表与修法都走 renderCheckLines，修法拆 fresh / existing。
+{
+  const fs2 = [];
+  for (const fp of ['R1#old', 'R2#old', 'R3#old']) fs2.push(F(fp, 'P2'));
+  fs2[0].fixHint = '存量修法';
+  fs2[1].fixHint = '存量修法2';
+  const freshF = F('R9#new', 'P1');
+  freshF.fixHint = '新增修法';
+  const res = mk(fs2.concat([freshF]), 6.0);
+  res.allFindings = res.findings.slice();
+  const env = buildGateEnvelope(res, { baseline: { fps: ['R1#old', 'R2#old', 'R3#old'] }, remediation: true });
+  ok('有基线时要产出 remediationFresh', Array.isArray(env.remediationFresh), JSON.stringify(env.remediationFresh));
+  ok('remediationFresh 只含新增那条', env.remediationFresh.length === 1 && /R9/.test(env.remediationFresh[0]), JSON.stringify(env.remediationFresh));
+  ok('存量修法进 remediationExisting', Array.isArray(env.remediationExisting) && env.remediationExisting.some((s) => /R1/.test(s)), JSON.stringify(env.remediationExisting));
+  const rl = renderCheckLines(env);
+  ok('gate 列表只列新增（不含存量）', rl.visible.length === 1 && rl.visible[0].fp === 'R9#new', rl.visible.map((c) => c.fp).join(','));
+  ok('列表带「（新增）」标记', /（新增）/.test(rl.lines.join('\n')), rl.lines.join('\n'));
+  ok('修法标题说「本次新增」', /修法（本次新增）/.test(rl.lines.join('\n')));
+  ok('存量修法单列且标明不进门禁', /修法（存量，不进门禁）/.test(rl.lines.join('\n')));
+  // FAIL 必须排在 WARN 前
+  const mixed = mk([F('R1#w', 'P2'), F('R2#f', 'P0')], 5.0);
+  const env2 = buildGateEnvelope(mixed, { baseline: { fps: [] } });
+  const vis2 = renderCheckLines(env2).visible;
+  ok('FAIL 排在 WARN 之前', vis2.length === 2 && vis2[0].status === 'FAIL', vis2.map((c) => c.status).join(','));
+}
+
+console.log('gate: 通过（' + n + ' 项断言 · 基线门/fudge/存量豁免/fresh/契约字段/UNKNOWN/修法对齐）');

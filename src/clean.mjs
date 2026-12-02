@@ -69,7 +69,7 @@ function entry(p, kind) {
   try {
     const st = fs.lstatSync(p);
     if (st.isDirectory()) {
-      const w = walk(p, { maxDepth: 6, skipNodeModules: false });
+      const w = walk(p, { maxDepth: 8, skipNodeModules: false });
       bytes = w.bytes; files = w.files;
     } else {
       bytes = st.size; files = 1;
@@ -140,6 +140,24 @@ export function scan(opts) {
     }
   }
 
+  // 2026-12-02 反哺 #9(a)：体检器自己的回收区也要能被清。
+  // 修前 scan 只清 bundle-index.json，从不清 trash/ —— 本机实测 220 MB / 7,109 文件躺在
+  // $DSH_HOME/dsh-healthkit/trash 里，最早批次已过 7 天还原期，preview 却只报 48.9 MB。
+  // 这组**不能走 apply**（把垃圾再搬进回收区是荒谬的），标 via:'purge'，由 purge 永久清除。
+  {
+    const expired = listBatches().filter((b) => b.ageDays !== null && b.ageDays >= PURGE_AFTER_DAYS);
+    if (expired.length) {
+      const entries = expired.map((b) => entry(path.join(trashDir(), b.batch), 'dir'));
+      const g = group('auditkit-trash-expired',
+        '过期回收区（≥' + PURGE_AFTER_DAYS + ' 天的 ' + expired.length + ' 个批次）',
+        'safe',
+        '已过 ' + PURGE_AFTER_DAYS + ' 天还原期，restore 已不可能按原样回到原位置；用 audit_clean action=purge 永久清除（本组不走 apply）',
+        entries);
+      g.via = 'purge';
+      groups.push(g);
+    }
+  }
+
   const total = groups.reduce((a, g) => a + g.bytes, 0);
   const safeTotal = groups.filter((g) => g.risk !== 'confirm').reduce((a, g) => a + g.bytes, 0);
   const confirmTotal = total - safeTotal;
@@ -176,6 +194,8 @@ export function apply(ids, opts) {
   for (const id of wanted) {
     const g = s.groups.find((x) => x.id === id);
     if (!g) { skipped.push(id + '：不存在或当前无可清理内容'); continue; }
+    // 2026-12-02 反哺 #9(a)：过期回收区只能 purge，不能再 apply（把垃圾搬回垃圾堆）。
+    if (g.via === 'purge') { skipped.push(id + '：这组只能用 action=purge 永久清除，不能再次移入回收区'); continue; }
     if (g.risk === 'confirm' && !o.confirm) { skipped.push(id + '：需确认档，要加 confirm 才动'); continue; }
     picked.push(g);
   }
@@ -343,7 +363,9 @@ export function renderScan(s) {
   const lines = [];
   lines.push('可清理 ' + fmtBytes(s.totalBytes) + '（安全档 ' + fmtBytes(s.safeBytes) + ' · 需确认 ' + fmtBytes(s.confirmBytes) + '）');
   for (const g of s.groups) {
-    const tag = g.risk === 'confirm' ? '[需确认]' : (g.risk === 'aged' ? '[按龄]' : '[安全]');
+    // 2026-12-02 反哺 #9(a)：过期回收区单独标出来——它已经过了还原期，处置方式是 purge。
+    const tag = g.via === 'purge' ? '[过期·purge]'
+      : (g.risk === 'confirm' ? '[需确认]' : (g.risk === 'aged' ? '[按龄]' : '[安全]'));
     lines.push('- ' + tag + ' ' + g.id + ' · ' + g.label + ' · ' + fmtBytes(g.bytes) + ' / ' + g.files + ' 文件');
     lines.push('    ' + g.reason);
   }

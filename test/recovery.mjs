@@ -179,5 +179,23 @@ ok('救回后探针通过', rec.after.canBoot === true, JSON.stringify(rec.after
 ok('内容复原', fs.readFileSync(PKG, 'utf8') === PKG_BODY);
 ok('good 快照仍在', listCheckpoints(home).some((c) => c.id === good.id));
 
+// 2026-12-02 反哺 #26：快照要记「打快照那一刻的状态基线」，面板的「当时 → 现在」靠它。
+// 不记基线 = 只能比体检分数，回答不了「这次变更把 boot 从能起变成起不来」。
+{
+  const h4 = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-ckpt-baseline-'));
+  fs.mkdirSync(path.join(h4, 'profiles', 'p1'), { recursive: true });
+  fs.writeFileSync(path.join(h4, 'profiles', 'p1', 'package.json'), JSON.stringify({ name: 'p1', dsh: { profile: { bundles: ['a'] } } }));
+  fs.writeFileSync(path.join(h4, 'profiles', 'p1', 'cordis.patch.yml'), 'insert: []\n');
+  const m = checkpoint(h4, { reason: 'before-upgrade', keep: 5, baseline: { canBoot: true, blockers: 0, warnings: 2, score: 7.5, findings: 12, p0: 1 } });
+  ok('快照 manifest 记录 baseline', m.baseline && m.baseline.canBoot === true && m.baseline.score === 7.5, JSON.stringify(m.baseline));
+  ok('baseline 记下 P0 与 findings 数', m.baseline.p0 === 1 && m.baseline.findings === 12, JSON.stringify(m.baseline));
+  const listed = listCheckpoints(h4).find((c) => c.id === m.id);
+  ok('listCheckpoints 透出 baseline（否则面板拿不到「当时」）', listed && listed.baseline && listed.baseline.score === 7.5, JSON.stringify(listed && listed.baseline));
+  // 不传 baseline 时字段为 null（老快照语义不变）
+  const m2 = checkpoint(h4, { reason: 'no-baseline', keep: 5 });
+  ok('不传基线时 baseline=null（向后兼容）', m2.baseline === null, JSON.stringify(m2.baseline));
+  fs.rmSync(h4, { recursive: true, force: true });
+}
+
 fs.rmSync(home, { recursive: true, force: true });
-console.log('recovery: 通过（' + n + ' 项断言 · 快照/探针/回滚/救回 + 写面护栏）');
+console.log('recovery: 通过（' + n + ' 项断言 · 快照/探针/回滚/救回 + 写面护栏 + 状态基线）');

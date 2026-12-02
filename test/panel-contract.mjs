@@ -27,6 +27,23 @@ const d = collectSummary();
 ok('payload 必须带 schema 串', d.schema === PANEL_SCHEMA, String(d.schema));
 for (const k of PANEL_REQUIRED_KEYS) ok('payload 必需键存在：' + k, k in d);
 
+// 2026-12-02 反哺 #26：守门人首屏的数据面（上次变更 / 现状 / 回滚点）。
+// gate 允许为 null（探针读不出），但一旦存在就必须三件齐——面板不给半截信息。
+{
+  ok('gate 要么 null 要么是对象', d.gate === null || (typeof d.gate === 'object' && d.gate !== null), String(d.gate));
+  if (d.gate) {
+    ok('gate.boot 有 canBoot 布尔', typeof d.gate.boot.canBoot === 'boolean', JSON.stringify(d.gate.boot));
+    ok('gate.boot 有阻断/警告计数', typeof d.gate.boot.blockers === 'number' && typeof d.gate.boot.warnings === 'number');
+    ok('gate.lastCheckpoint 要么 null 要么带 id/at/files', d.gate.lastCheckpoint === null ||
+      (typeof d.gate.lastCheckpoint.id === 'string' && typeof d.gate.lastCheckpoint.at === 'string' && typeof d.gate.lastCheckpoint.files === 'number'),
+      JSON.stringify(d.gate.lastCheckpoint));
+    ok('gate.change 只在有基线时出现', d.gate.lastCheckpoint === null ? d.gate.change === null : true);
+  }
+  const panelSrc = fs.readFileSync(path.join(root, 'src', 'panel.mjs'), 'utf8');
+  ok('面板首屏渲染三行（上次变更/现状/回滚点）',
+    panelSrc.indexOf("'上次变更'") !== -1 && panelSrc.indexOf("'现状'") !== -1 && panelSrc.indexOf("'回滚点'") !== -1);
+}
+
 ok('bands 至少 2 档', Array.isArray(d.bands) && d.bands.length >= 2);
 const mins = (d.bands || []).map((b) => b.min);
 ok('bands 必须严格降序：' + JSON.stringify(mins), mins.every((v, i) => i === 0 || v < mins[i - 1]));

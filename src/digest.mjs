@@ -98,11 +98,13 @@ export function renderFirstScreen(result, opts) {
     lines.push('没有计分项要修（P0/P1/P2 全为 0）。');
   }
   const tail = [];
-  if (restScoring > 0) tail.push('另有 ' + restScoring + ' 条计分项');
+  if (restScoring > 0) tail.push(restScoring + ' 条计分项');
   if (infoCount > 0) tail.push(infoCount + ' 条 INFO（不计分，观测用）');
   if (tail.length) {
     lines.push('');
-    lines.push('其余 ' + tail.join(' / ') + '：`audit_findings` 或 `--findings` 看全量。');
+    // 2026-12-03：工具面已折成 7 个门面（audit / audit mode=findings …），
+    // 这里原来还写着旧名 `audit_findings` —— 「工具不见了」这类抱怨的一半是自己文案造成的。
+    lines.push('其余 ' + tail.join(' / ') + '：`audit mode=findings` 或 `--findings` 看全量。');
   }
   // P2-4：采集降级要出现在结论里——「判不了」不能长得像「没问题」。
   const degraded = (result && result.degradations) || [];

@@ -170,17 +170,23 @@ export function runRules(facts, allowlist) {
       if (stale.length) out.push(F({ ruleId: 'R3b', dimension: 'consistency', severity: 'P2',
         title: '豁免锁定的版本与实装不符 ' + stale.length + ' 条', evidence: [p.dir + '/pnpm-workspace.yaml'],
         measured: { stale: stale, profile: p.name }, fixHint: 'L2: 改成实装版本，或删除条目' }));
+      // 2026-12-02 反哺 #6：R3c/R3d 原来不带 profile 与 evidence，fpOf 取不到 tail → fp 退化成裸
+      // 「R3c」，两个 profile 各一条就撞成同一个指纹：audit_explain 只能解释其一，audit_retire 一刀全记。
+      // 0.14.1 给 R3/R3b/R4/R7 补实例标识时漏了这两条。
       if (unresolved.length) out.push(F({ ruleId: 'R3c', dimension: 'consistency', severity: 'INFO',
-        title: '豁免含历史多版本列表且不含实装版本（需人工判断）', measured: { unresolved: unresolved }, confidence: 'MEDIUM' }));
+        title: '豁免含历史多版本列表且不含实装版本（需人工判断）', evidence: [p.dir + '/pnpm-workspace.yaml'],
+        measured: { unresolved: unresolved, profile: p.name }, confidence: 'MEDIUM' }));
     } else if (excl === null) {
-      out.push(F({ ruleId: 'R3d', dimension: 'consistency', severity: 'INFO', title: '无法读取冷静期豁免（YAML 不可用或无该文件）', confidence: 'UNKNOWN' }));
+      out.push(F({ ruleId: 'R3d', dimension: 'consistency', severity: 'INFO', title: '无法读取冷静期豁免（YAML 不可用或无该文件）',
+        evidence: [p.dir + '/pnpm-workspace.yaml'], measured: { profile: p.name }, confidence: 'UNKNOWN' }));
     }
 
     if (p.bakFiles.length) out.push(F({ ruleId: 'R4', dimension: 'consistency', severity: p.bakFiles.length > 10 ? 'P1' : 'P2',
       title: '.bak/副本堆积 ' + p.bakFiles.length + ' 个（' + p.name + '）', evidence: [p.dir], measured: { count: p.bakFiles.length, files: p.bakFiles.slice(0, 15), profile: p.name },
       fixHint: 'L2: 归档到 _backup/profile-bak-<date>/ 后删除' }));
 
-    var perm = (Array.isArray(entries) ? entries : []).filter(function (e) { return e.id === 'permission'; })[0];
+    // 2026-12-02 反哺 #20：按形状找权限声明，不再只认 id === 'permission'。
+    var perm = findPermissionEntry(entries);
     if (!perm) {
       out.push(F({ ruleId: 'R7', dimension: 'security', severity: 'P2', title: '未显式声明权限 preset（' + p.name + ' 走宿主默认）', confidence: 'UNKNOWN', measured: { profile: p.name } }));
     } else {
@@ -226,12 +232,32 @@ export function runRules(facts, allowlist) {
     if (facts.costTracker.ageDays !== null && facts.costTracker.ageDays > 3) out.push(F({ ruleId: 'R11', dimension: 'modelCost', severity: facts.costTracker.ageDays > 14 ? 'P1' : 'P2',
       title: '成本记账停更 ' + facts.costTracker.ageDays + ' 天', evidence: [facts.costTracker.file], measured: { ageDays: facts.costTracker.ageDays },
       fixHint: '确认记账插件是否仍挂载；否则删除孤儿状态文件，避免假监控' }));
-  } else out.push(F({ ruleId: 'R11', dimension: 'modelCost', severity: 'INFO', title: '未发现成本记账文件', confidence: 'UNKNOWN' }));
+  // 2026-12-02 反哺 #15：UNKNOWN 的语义是「想测但测不了」，不是「测了、结果是没有」。
+  // 分两支：
+  //   · costTrackerScanned === false → 连 home/候选目录都没扫成，真降级，UNKNOWN；
+  //   · 扫过、没有文件 → MEASURED 的「未发现」（这不算问题：没有记账就不显示成本）。
+  // 否则 check 把「未发现」当 WARN，不装成本记账的用户 CI 永远 exit 1。
+  } else if (facts.costTrackerScanned === false) {
+    out.push(F({ ruleId: 'R11', dimension: 'modelCost', severity: 'INFO', title: '成本记账目录未扫描成功，无法判断（不代表没有记账）', confidence: 'UNKNOWN' }));
+  } else out.push(F({ ruleId: 'R11', dimension: 'modelCost', severity: 'INFO', title: '未发现成本记账文件（不算问题：没有记账就不显示成本）', confidence: 'MEASURED' }));
+
+  // 2026-12-02 反哺 #25：运行时采样（facts.runtime）在此一次性取出，R15/R16 共用。
+  // 拿不到就 null，所有依赖它的分支都退回原来的静态口径——不许假装通过。
+  var rt = facts.runtime && facts.runtime.ok ? facts.runtime : null;
+  var fixedTok = rt && typeof rt.fixedInjectionTokens === 'number' ? rt.fixedInjectionTokens : null;
+  // 2026-12-03：runtime 可能是「最近一次 live 采样的兜底」（stale=true），标题里要标清是现采还是上次。
+  var rtTag = rt ? (rt.stale ? '（上次 live 采样 ' + (rt.ageMinutes === 0 ? '刚刚' : rt.ageMinutes + ' 分钟前') + '）' : '（实测估算）') : '';
+  var rtEvidence = rt ? ['会话采样：system+developer ≈ ' + (fixedTok === null ? '?' : fixedTok) + ' tokens（' + rt.sessionId + '）'] : [];
 
   if (facts.logs.servedPlugins) {
     var maxBundles = 0;
     facts.profiles.forEach(function (p) { maxBundles = Math.max(maxBundles, p.bundles.length); });
-    if (facts.logs.servedPlugins > maxBundles) out.push(F({ ruleId: 'R15', dimension: 'plugins', severity: 'INFO', title: '客户端服务插件数 ' + facts.logs.servedPlugins + ' > 最大 bundles ' + maxBundles, measured: { served: facts.logs.servedPlugins, bundles: maxBundles } }));
+    if (facts.logs.servedPlugins > maxBundles) out.push(F({ ruleId: 'R15', dimension: 'plugins', severity: 'INFO',
+      title: '客户端服务插件数 ' + facts.logs.servedPlugins + ' > 最大 bundles ' + maxBundles +
+        (rt && typeof rt.toolCount === 'number' ? '；本会话实际装载工具 ' + rt.toolCount + ' 个（实测）' : ''),
+      measured: Object.assign({ served: facts.logs.servedPlugins, bundles: maxBundles },
+        rt && typeof rt.toolCount === 'number' ? { loadedTools: rt.toolCount } : {}),
+      confidence: rt && typeof rt.toolCount === 'number' ? 'MEASURED' : 'MEDIUM' }));
   }
 
   if (facts.logs.standIn && facts.logs.standIn.length) out.push(F({ ruleId: 'R14', dimension: 'reliability', severity: 'P1',
@@ -244,12 +270,16 @@ export function runRules(facts, allowlist) {
     if (d.bytes < 50 * 1024 * 1024) return;
     var asset = facts.engineAssets.filter(function (a) { return a.top === d.name; })[0];
     out.push(F({ ruleId: 'R17', dimension: 'disk', severity: 'INFO',
-      title: '大目录 ' + d.name + ' 约 ' + Math.round(d.bytes / 1048576) + 'MB（' + d.files + ' 文件' + (d.truncated ? '，已截断' : '') + '）',
+      // 2026-12-02 反哺 #8/#9：truncated 是「目录深度超限」不是「文件数超限」，说人话；
+      // implausibleMtime 单列——有占位 mtime 的文件不算「最老文件年龄」，但要让用户知道有几个。
+      title: '大目录 ' + d.name + ' 约 ' + Math.round(d.bytes / 1048576) + 'MB（' + d.files + ' 文件'
+        + (d.truncated ? '，深度超限 ' + (d.deepSkipped || 0) + ' 个子目录未计' : '') + '）',
       // 产品审计 P3：以前这条只说「大」，不说「能不能动」，而面板的「可清理空间」只算安全档，
       // 两个面对同一批目录给出两套数字（R17 报 845MB，clean 报 48MB），用户会困惑。
       fixHint: '先跑 audit_clean preview 看它能回收多少：不在可清理分组里的（profiles / sessions / attachments / 运行时目录）是有意不提供清理的受保护面，需要人工判断而不是一键删。',
       evidence: [facts.home + '/' + d.name], target: d.name,
-      measured: { mb: Math.round(d.bytes / 1048576), approx: !!d.truncated, oldestAgeDays: d.oldestAgeDays, dir: d.name,
+      measured: { mb: Math.round(d.bytes / 1048576), approx: !!d.truncated, deepSkipped: d.deepSkipped || 0, oldestAgeDays: d.oldestAgeDays, dir: d.name,
+                  implausibleMtime: d.implausibleMtime || 0,
                   verdict: asset ? 'ENGINE_ASSET_NO_RECLAIM' : (d.oldestAgeDays !== null && d.oldestAgeDays > 30 ? 'RECLAIM_CANDIDATE' : 'NO_DATA_OLD_ENOUGH') } }));
   });
   facts.engineAssets.forEach(function (a) {
@@ -262,15 +292,85 @@ export function runRules(facts, allowlist) {
     var e = facts.patchEntries[name];
     return Array.isArray(e) ? e : [];
   }
+
+  // 2026-12-02 反哺 #20：本仓 4 处按 patch entry **id** 硬匹配（permission / llm-pi-ai /
+  // compaction-basic / agent-default-model）。用户换插件（自写 provider、别的 compaction 实现、
+  // 改造过的权限插件）之后，规则不是「报错」而是**静默不跑**——面板上什么都不显示，
+  // 比误报更难发现。这与 B1–B4 修的「按名字/数量粗筛」是同一族，只是发生在 entry id 上。
+  // 改成按 config **形状**识别；形状不对就当没有（不猜、不崩）。
+  function findPermissionEntry(entries) {
+    var list = Array.isArray(entries) ? entries : [];
+    var shaped = list.filter(function (e) {
+      if (!e || !e.config || typeof e.config !== 'object') return false;
+      var c = e.config;
+      return (typeof c.defaultPreset === 'string' && c.defaultPreset)
+        || (c.presets && typeof c.presets === 'object' && !Array.isArray(c.presets));
+    });
+    if (!shaped.length) return null;
+    var withDefault = shaped.filter(function (e) { return typeof e.config.defaultPreset === 'string' && e.config.defaultPreset; });
+    return withDefault[0] || shaped[0];
+  }
+
+  // LLM 声明的形状：providers（对象，值带 models 数组）/ modelPolicies（数组）/ provider+model（字符串对）。
+  function entryShapes(entries) {
+    var providers = {};   // provider -> [modelId]
+    var policies = [];    // 'provider/model'
+    var defaults = [];    // { key, id, name }
+    (Array.isArray(entries) ? entries : []).forEach(function (e) {
+      var c = (e && e.config) || {};
+      if (c.providers && typeof c.providers === 'object' && !Array.isArray(c.providers)) {
+        Object.keys(c.providers).forEach(function (pn) {
+          var pv = c.providers[pn];
+          if (!pv || typeof pv !== 'object') return;
+          var list = Array.isArray(pv.models) ? pv.models : [];
+          var ids = list.map(function (m) {
+            if (typeof m === 'string') return m;
+            if (m && typeof m === 'object' && m.id) return String(m.id);
+            return null;
+          }).filter(Boolean);
+          if (!providers[pn]) providers[pn] = [];
+          ids.forEach(function (id) { if (providers[pn].indexOf(id) === -1) providers[pn].push(id); });
+        });
+      }
+      if (Array.isArray(c.modelPolicies)) {
+        c.modelPolicies.forEach(function (x) {
+          if (x && typeof x === 'object' && x.provider && x.model) policies.push(String(x.provider) + '/' + String(x.model));
+        });
+      }
+      if (typeof c.provider === 'string' && c.provider && typeof c.model === 'string' && c.model) {
+        defaults.push({ key: c.provider + '/' + c.model, id: String((e && e.id) || ''), name: String((e && e.name) || '') });
+      }
+    });
+    return { providers: providers, policies: policies, defaults: defaults };
+  }
+  // 默认模型：优先 id/name 里带 default-model 的候选；没有就取第一个形状匹配的。
+  function pickDefaultModel(defaults) {
+    if (!defaults.length) return null;
+    var preferred = defaults.filter(function (d) { return /default[-_]?model/i.test(d.id) || /default[-_]?model/i.test(d.name); })[0];
+    return preferred || defaults[0];
+  }
+  function providerModelList(providers) {
+    var out = [];
+    Object.keys(providers).sort().forEach(function (pn) {
+      providers[pn].forEach(function (id) { out.push(pn + '/' + id); });
+    });
+    return out;
+  }
+  // 多 profile 比对用：键序稳定（对象键排序后再序列化），否则同内容不同顺序会误判漂移。
+  function stableProvidersKey(providers) {
+    var sorted = {};
+    Object.keys(providers).sort().forEach(function (pn) { sorted[pn] = providers[pn].slice().sort(); });
+    return JSON.stringify(sorted);
+  }
   function permPreset() {
     var res = { preset: null, approval: null };
     facts.profiles.forEach(function (p) {
-      entriesOf(p.name).forEach(function (e) {
-        if (e.id !== 'permission' || !e.config) return;
-        res.preset = e.config.defaultPreset || null;
-        var pr = (e.config.presets || {})[res.preset] || {};
-        res.approval = pr.approval || null;
-      });
+      // 2026-12-02 反哺 #20：改按形状找「权限声明条目」，不再只认 id === 'permission'。
+      var perm = findPermissionEntry(entriesOf(p.name));
+      if (!perm) return;
+      res.preset = perm.config.defaultPreset || null;
+      var pr = (perm.config.presets || {})[res.preset] || {};
+      res.approval = pr.approval || null;
     });
     return res;
   }
@@ -291,7 +391,7 @@ export function runRules(facts, allowlist) {
       measured: { credentialsFiles: facts.credentialsFiles, defaultPreset: pp.preset || null },
       fixHint: '在补丁里显式声明 permission preset 后重跑；在此之前这一项判不了，不等于安全' }));
   } else if (!facts.credentialsFiles || !facts.credentialsFiles.length) {
-    out.push(F({ ruleId: 'R8', dimension: 'security', severity: 'INFO', title: '未发现凭据文件，跳过栅栏可达性检查', confidence: 'UNKNOWN' }));
+    out.push(F({ ruleId: 'R8', dimension: 'security', severity: 'INFO', title: '未发现凭据文件，跳过栅栏可达性检查', confidence: 'MEASURED' }));
   }
 
   function scanEmpty(node, trail, acc) {
@@ -321,7 +421,7 @@ export function runRules(facts, allowlist) {
       evidence: [facts.home + '/profiles'], measured: { surfaces: openSurfaces },
       fixHint: '逐项开通 allowlist/blocklist；无明确需求时保持空数组是显式接受风险' }));
   } else {
-    out.push(F({ ruleId: 'R10', dimension: 'security', severity: 'INFO', title: '未发现空白的域名白名单字段', confidence: 'UNKNOWN' }));
+    out.push(F({ ruleId: 'R10', dimension: 'security', severity: 'INFO', title: '未发现空白的域名白名单字段', confidence: 'MEASURED' }));
   }
 
   var modelKeys = [];
@@ -344,24 +444,16 @@ export function runRules(facts, allowlist) {
   facts.profiles.forEach(function (p) {
     var ents = entriesOf(p.name);
     if (!ents.length) return;
-    var llm = ents.filter(function (e) { return e.id === 'llm-pi-ai' && e.config; })[0];
-    var comp = ents.filter(function (e) { return e.id === 'compaction-basic' && e.config; })[0];
-    var def = ents.filter(function (e) { return e.id === 'agent-default-model' && e.config; })[0];
-    var models = [];
-    if (llm) {
-      var provs = llm.config.providers || {};
-      Object.keys(provs).forEach(function (pn) {
-        (provs[pn].models || []).forEach(function (m) { models.push(pn + '/' + m.id); });
-      });
-    }
-    // 2026-11-20 审计 P2：modelPolicies 写坏（对象/ null）时旧代码 .map 直接抛，
-    // 规则层整盘失败。形状不对按「没有」处理。
-    var rawPol = comp && comp.config && comp.config.modelPolicies;
-    var pol = Array.isArray(rawPol) ? rawPol.filter(function (x) { return x && typeof x === 'object'; }).map(function (x) { return x.provider + '/' + x.model; }) : [];
+    // 2026-12-02 反哺 #20：按 config 形状识别 provider / 压缩策略 / 默认模型，
+    // 不再只认 llm-pi-ai / compaction-basic / agent-default-model 三个 id。
+    var shape = entryShapes(ents);
+    var models = providerModelList(shape.providers);
+    var pol = shape.policies;
     if (models.length) {
       var covered = models.filter(function (m) { return pol.indexOf(m) !== -1; }).length;
       var ratio = Math.round((covered / models.length) * 1000) / 10;
-      var defKey = def ? (def.config.provider + '/' + def.config.model) : null;
+      var def = pickDefaultModel(shape.defaults);
+      var defKey = def ? def.key : null;
       if (ratio < 50 || (defKey && pol.indexOf(defKey) === -1)) {
         out.push(F({ ruleId: 'R13', dimension: 'context', severity: 'P1',
           title: '压缩策略覆盖率 ' + ratio + '%（' + covered + '/' + models.length + '），' + p.name + (defKey ? (' 默认模型 ' + defKey + (pol.indexOf(defKey) === -1 ? ' 无策略' : ' 已覆盖')) : ' 未声明默认模型'),
@@ -379,23 +471,37 @@ export function runRules(facts, allowlist) {
     });
   });
   var uniqMem = memBundles.filter(function (b, i) { return memBundles.indexOf(b) === i; });
+  // 2026-12-02 反哺 #25：rt / fixedTok / rtEvidence 在 R15 之前已取好（同一份 facts.runtime）。
+  // R16 的修法原来写「本插件拿不到 Session 句柄」——这是错的（见 src/runtime.mjs 的契约依据），
+  // 有了 facts.runtime 之后，这条从「几套插件在注入」升级成「固定注入 ≈ N tokens」。
   if (uniqMem.length >= 3) {
     out.push(F({ ruleId: 'R16', dimension: 'context', severity: 'P2',
-      title: '同时挂载 ' + uniqMem.length + ' 套记忆/上下文插件，每轮固定注入开销未量化',
-      evidence: [facts.home + '/profiles'], measured: { bundles: uniqMem }, confidence: 'MEDIUM',
-      // 竞品分析 P3：本插件拿不到 Session 句柄（tokenMeter 的三个方法全要 Session），
-      // 所以「每轮注入多少 token」它测不了——不许猜，但也不再把这个任务丢回给用户：
-      // 给出生态里已经能取到这个数的具体去处。
-      fixHint: 'token 侧不猜：宿主的 tokenMeter.contextPressure 或第三方 dsh-context-budget 能给出每轮注入实测值；本插件拿不到 Session 句柄，只给「几套插件同时在注入」这个可测事实。定主备后关掉其余自动注入。' }));
+      title: '同时挂载 ' + uniqMem.length + ' 套记忆/上下文插件' +
+        (fixedTok === null ? '，每轮固定注入开销未量化' : '，每轮固定注入 ≈ ' + fixedTok + ' tokens' + rtTag),
+      evidence: [facts.home + '/profiles'].concat(rtEvidence),
+      measured: fixedTok === null
+        ? { bundles: uniqMem }
+        : { bundles: uniqMem, fixedInjectionTokens: fixedTok, messageCount: rt.messageCount, toolCount: rt.toolCount },
+      // 静态只能数「几套」，实测能给出 token 数——两者都写进置信度。
+      confidence: fixedTok === null ? 'MEDIUM' : 'MEASURED',
+      fixHint: fixedTok === null
+        ? 'token 侧要实测：跑 audit mode=run live=true（需要 live 会话），它会用 tokenMeter 给出 system+developer 的估算；定主备后关掉其余自动注入。'
+        : '定主备后关掉其余自动注入，可省下约 ' + fixedTok + ' tokens/轮（system+developer 估算；记忆类占其中多少仍需按插件逐个关掉后复测）。' }));
   } else if (!uniqMem.length) {
-    out.push(F({ ruleId: 'R16', dimension: 'context', severity: 'INFO', title: '未发现记忆/上下文插件', confidence: 'UNKNOWN' }));
+    out.push(F({ ruleId: 'R16', dimension: 'context', severity: 'INFO',
+      title: '未发现记忆/上下文插件' + (fixedTok === null ? ''
+        : '（固定注入 ≈ ' + fixedTok + ' tokens' + (rt.stale ? '，上次 live 采样 ' + (rt.ageMinutes === 0 ? '刚刚' : rt.ageMinutes + ' 分钟前') : '') + '）'),
+      confidence: 'MEASURED',
+      measured: fixedTok === null ? {} : { fixedInjectionTokens: fixedTok, toolCount: rt.toolCount },
+      evidence: rtEvidence }));
   }
 
   var providerBlocks = [];
   facts.profiles.forEach(function (p) {
-    var ents = entriesOf(p.name);
-    var llm = ents.filter(function (e) { return e.id === 'llm-pi-ai' && e.config; })[0];
-    if (llm) providerBlocks.push({ profile: p.name, key: JSON.stringify(llm.config.providers || {}) });
+    // 2026-12-02 反哺 #20：形状化——任何 entry 的 providers 都算，不再只认 llm-pi-ai。
+    var shape = entryShapes(entriesOf(p.name));
+    var names = Object.keys(shape.providers);
+    if (names.length) providerBlocks.push({ profile: p.name, key: stableProvidersKey(shape.providers), count: names.length });
   });
   if (providerBlocks.length > 1) {
     var same = providerBlocks.every(function (b) { return b.key === providerBlocks[0].key; });
@@ -403,7 +509,7 @@ export function runRules(facts, allowlist) {
       out.push(F({ ruleId: 'R6', dimension: 'consistency', severity: 'P2',
         title: '多 profile 的 providers 段已漂移',
         evidence: [facts.home + '/profiles'],
-        measured: { profiles: providerBlocks.map(function (b) { return b.profile; }) },
+        measured: { profiles: providerBlocks.map(function (b) { return b.profile; }), providers: providerBlocks.map(function (b) { return b.profile + ':' + b.count; }) },
         target: providerBlocks.map(function (b) { return b.profile; }).join(','),
         fixHint: 'L2: 用 sync-providers.mjs --write 同步，或抽到 home 层' }));
     } else {
@@ -474,7 +580,7 @@ export function runRules(facts, allowlist) {
   // ---- R21 agent preset 层 ----
   var presets = facts.agentPresets || [];
   if (!presets.length) {
-    out.push(F({ ruleId: 'R21', dimension: 'plugins', severity: 'INFO', title: '未发现本地 agent preset（全部为内置预设）', confidence: 'UNKNOWN' }));
+    out.push(F({ ruleId: 'R21', dimension: 'plugins', severity: 'INFO', title: '未发现本地 agent preset（全部为内置预设）', confidence: 'MEASURED' }));
   } else {
     presets.forEach(function (ps) {
       var dep = null;

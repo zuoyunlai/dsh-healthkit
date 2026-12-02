@@ -16,8 +16,17 @@ function clone(o) { return JSON.parse(JSON.stringify(o)); }
 // 每条降级场景：删掉某个采集源的证据，看规则怎么反应。
 const cases = [
   {
-    name: '成本记账文件缺失',
-    mutate: (f) => { f.costTracker = null; },
+    // 2026-12-02 反哺 #15：扫过四个候选目录、结果没有文件 → 这是**实测为空**（MEASURED），
+    // 不是降级。原用例把它当「证据缺失」，于是 R11 永远 UNKNOWN → check 永远 WARN → CI 永远 exit 1。
+    name: '成本记账文件缺失（扫过但没有 = 实测空，不算降级）',
+    mutate: (f) => { f.costTracker = null; f.costTrackerScanned = true; },
+    expectRule: null,
+    expectUnknown: false,
+  },
+  {
+    // 真降级：连候选目录都没扫成 —— 这时才该 UNKNOWN。
+    name: '成本记账目录未扫描成功（真降级）',
+    mutate: (f) => { f.costTracker = null; f.costTrackerScanned = false; },
     expectRule: 'R11',
     expectUnknown: true,
   },
@@ -100,6 +109,19 @@ for (const c of cases) {
       c.name + '：' + c.expectRule + ' 在证据缺失时仍以确定口径报出（应当 UNKNOWN 或不报）');
   }
   checked++;
+}
+
+// 2026-12-02 反哺 #15：扫过但没有 → R11 必须是 MEASURED，且文案只说「未发现」，
+// 不许断言「用户没有记账能力」（那是猜）。
+{
+  const f = clone(base);
+  f.costTracker = null;
+  f.costTrackerScanned = true;
+  const r11 = runRules(f, allowlist).find((x) => x.ruleId === 'R11');
+  assert.ok(r11, '扫过但没有时 R11 应当照报（观测用）');
+  assert.equal(r11.confidence, 'MEASURED', '扫过但没有是实测，不该是 UNKNOWN');
+  assert.ok(/未发现/.test(r11.title), '标题只能陈述「未发现」：' + r11.title);
+  assert.ok(!/没有记账能力|用户没有/.test(r11.title), '不许替用户下结论：' + r11.title);
 }
 
 // 反向：证据齐全时不得全是 UNKNOWN（否则说明规则永远在猜）

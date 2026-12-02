@@ -43,6 +43,8 @@ export function writeRun(result, opts) {
       at: new Date(at).toISOString(),
       stamp: stamp,
       scenario: o.scenario || (result.score && result.score.scenario) || 'general',
+      // 2026-12-03：来源（agent / cli / human）——面板时间线据此过滤开发期噪音。
+      source: o.source || process.env.DSH_HEALTHKIT_SOURCE || 'unknown',
       version: o.version || null,
       score: result.score ? result.score.total : null,
       raw: result.score ? result.score.raw : null,
@@ -110,7 +112,7 @@ export function listRuns(home) {
     for (const f of fs.readdirSync(dir).filter(function (x) { return /\.json$/.test(x); })) {
       try {
         const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
-        out.push({ file: f, at: j.at, stamp: j.stamp, seq: j.seq || 0, score: j.score, scenario: j.scenario, count: (j.findings || []).length });
+        out.push({ file: f, at: j.at, stamp: j.stamp, seq: j.seq || 0, score: j.score, scenario: j.scenario, source: j.source || null, count: (j.findings || []).length });
       } catch (e) { badSnapshots += 1; }
     }
   } catch (e) { if (e && e.code !== 'ENOENT') note('runs-unreadable', '运行快照目录读不出：' + ((e && e.message) || e)); }

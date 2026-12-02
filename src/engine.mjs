@@ -21,6 +21,23 @@ export function saveRetirements(home, store) {
 import { attribution, validateRubric } from './score.mjs';
 import { needsActionLine } from './digest.mjs';
 import { latestRun, diffRuns } from './snapshot.mjs';
+// 2026-12-03：上次 live 采样（runtime-last.json）可以作为「没有传 opts.runtime 时」的兜底，
+// 否则 findings / plan / digest 这些分支永远读不到实测数，R16 会一直是「未量化」。
+import { readLast as readRuntimeLast } from './runtime.mjs';
+
+// 只在「最近一次采样还新鲜」时用它——过期数据比没有数据更糟（会让人以为现在是这个数）。
+const RUNTIME_STALE_MINUTES = 30;
+function staleRuntime(home) {
+  try {
+    const rt = readRuntimeLast(home);
+    if (!rt || rt.ok !== true) return null;
+    const t = Date.parse(rt.writtenAt || rt.sampledAt || '');
+    if (!Number.isFinite(t)) return null;
+    const ageMin = (Date.now() - t) / 60000;
+    if (ageMin < 0 || ageMin > RUNTIME_STALE_MINUTES) return null;
+    return Object.assign({}, rt, { stale: true, ageMinutes: Math.round(ageMin) });
+  } catch (e) { return null; }
+}
 
 // 账本行数：self 段用。读不到就返回 null（不抛，体检器自己出问题不该影响体检结论）。
 function require_history(home) {
@@ -45,12 +62,18 @@ export function audit(opts) {
   if (!rubric) throw new Error('rubric.json missing');
   // 架构审计 B4：同一进程里 13 个工具各跑一遍全量采集太贵（每次 ~1s / 1.2 万次系统调用）。
   // 只有 facts 走缓存，评分/退役/快照仍然现算；opts.fresh=true 可绕过。
-  var facts = cachedCollect(Object.assign({}, opts || {}, {
+  var factsBase = cachedCollect(Object.assign({}, opts || {}, {
     engineAssetMarkers: Array.isArray(allowlist.engineAssetMarkers) ? allowlist.engineAssetMarkers : null,
   }));
   // 2026-11-20 反哺 P4：结论必须带「什么时候采的、是不是现采」。
-  facts.collectedAt = facts.collectedAt || new Date().toISOString();
-  facts.cacheHit = wasCached();
+  factsBase.collectedAt = factsBase.collectedAt || new Date().toISOString();
+  factsBase.cacheHit = wasCached();
+  // 2026-12-02 反哺 #25：运行时采样每次不同，**不能写进缓存对象**（否则下一次调用会读到上一次的
+  // token 数）。只有真的带了 runtime 才浅拷贝一层。
+  // 2026-12-03：没带 runtime 时退回「最近一次 live 采样」（≤30 分钟），让 findings/plan 也能看到实测数；
+  // 过期就当没有——旧数据比没数据更糟。
+  var rt = opts.runtime || staleRuntime(factsBase.home);
+  var facts = rt ? Object.assign({}, factsBase, { runtime: rt }) : factsBase;
   var findings = runRules(facts, allowlist);
   var store = opts.skipRetire ? {} : loadRetirements(facts.home);
   var kept = [], retired = [];

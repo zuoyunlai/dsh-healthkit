@@ -5,6 +5,7 @@
 // 而分数是这个插件唯一的对外承诺。这条文件把它们逐条钉住。
 import assert from 'node:assert/strict';
 import { score, validateRubric, attribution } from '../src/score.mjs';
+import { isFaultRule } from '../src/matrix.mjs';
 
 let n = 0;
 function ok(name, cond, detail) {
@@ -104,4 +105,14 @@ ok('归因潜力分必须 ≥ 当前分', typeof at.potentialAll === 'number' &&
   ok('没有物理量的规则 saves 必须是 null', by.R10 === null, String(by.R10));
 }
 
-console.log('score: 通过（' + n + ' 项断言 · 罚分/折扣/维度封顶/P0封顶/丢弃项/rubric自检/归因）');
+// 2026-12-02 反哺 #7：故障处置的判据是「失败会改变能不能跑」，R1（装了未挂载→不生效）与
+// R25（声明 bundle 未安装→宿主静默跳过）必须在内；R19（工作区散件）这类清洁度不在内。
+{
+  ok('R1 属于故障处置', isFaultRule('R1') === true);
+  ok('R25 属于故障处置', isFaultRule('R25') === true);
+  ok('R14b 属于故障处置', isFaultRule('R14b') === true);
+  ok('R19（清洁度）不属于故障处置', isFaultRule('R19') === false);
+  ok('R7a（安全档位）不属于故障处置，单列 P0 必须处理', isFaultRule('R7a') === false);
+}
+
+console.log('score: 通过（' + n + ' 项断言 · 罚分/折扣/维度封顶/P0封顶/丢弃项/rubric自检/归因/故障判据）');

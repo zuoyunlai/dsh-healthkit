@@ -133,7 +133,15 @@ export function stats(opts) {
   const o = opts || {};
   const days = Number.isFinite(o.days) ? o.days : 30;
   const all = load();
-  const series = daily(all).filter((r) => typeof r.total === 'number');
+  const allDaily = daily(all).filter((r) => typeof r.total === 'number');
+  // 2026-12-02 反哺 #10：趋势只统计「人/自动化触发的」运行。
+  // 修前 `series = daily(all)` 不过滤 source，11-16 开发期一天 50 条测试跑全进了趋势，
+  // 面板「最近几次的变化」11 行里 10 行是零变化噪音。agent 顺手跑的不该改变「这台机器健康度」的趋势。
+  const isHuman = (r) => { const s = r.source || 'unknown'; return s === 'human' || s === 'automation' || s === 'cli'; };
+  const humanDaily = allDaily.filter(isHuman);
+  const seriesBasis = humanDaily.length ? 'human' : 'all';
+  const series = humanDaily.length ? humanDaily : allDaily;
+  const excluded = allDaily.length - series.length;
   const cutoff = Date.now() - days * 86400000;
   const win = series.filter((r) => new Date(r.day + 'T00:00:00').getTime() >= cutoff);
   const latest = win.length ? win[win.length - 1] : null;
@@ -153,6 +161,8 @@ export function stats(opts) {
     humanRuns: humanish,
     effectiveRuns: humanish,
     daysTracked: win.length,
+    seriesBasis,
+    excludedRuns: excluded,
     latest: latest ? latest.total : null,
     latestDay: latest ? latest.day : null,
     previous: previous ? previous.total : null,
@@ -173,9 +183,17 @@ export function renderStats(s) {
   }
   const lines = [];
   const arrow = s.delta === null ? '' : (s.delta > 0 ? '（+' + s.delta + '）' : s.delta < 0 ? '（' + s.delta + '）' : '（持平）');
-  lines.push('近 ' + s.days + ' 天 ' + s.daysTracked + ' 次体检 · 最新 ' + s.latest + '/10' + arrow + ' · ' + s.latestDay);
+  lines.push('近 ' + s.days + ' 天 ' + s.daysTracked + ' 天有体检 · 最新 ' + s.latest + '/10' + arrow + ' · ' + s.latestDay);
   if (s.sparkline) lines.push(s.sparkline);
-  lines.push('均值 ' + (s.avg7 === null ? '-' : s.avg7) + '（近 7 次） · 历史 ' + (s.avgAll === null ? '-' : s.avgAll) + ' · 最好 ' + s.best + ' · 最差 ' + s.worst + ' · P0 未关 ' + s.p0);
+  // 2026-12-02 反哺 #10：`avg7` 是「最近 7 个**天**」的均值（daily 已按天折叠），不是「近 7 次」；
+  // 文案一直是错的。趋势也默认只统计人类/自动化触发（seriesBasis），
+  // 否则 agent 顺手跑的几十条会把曲线压成一条直线。
+  lines.push('均值 ' + (s.avg7 === null ? '-' : s.avg7) + '（近 7 天） · 历史 ' + (s.avgAll === null ? '-' : s.avgAll) + ' · 最好 ' + s.best + ' · 最差 ' + s.worst + ' · P0 未关 ' + s.p0);
+  if (s.seriesBasis === 'human') {
+    lines.push('口径：只统计人类/自动化触发的运行' + (s.excludedRuns ? '（已排除 agent 顺手跑的 ' + s.excludedRuns + ' 天）' : ''));
+  } else {
+    lines.push('口径：暂无人触发记录，以下趋势包含 agent 与历史无来源记录' + (s.excludedRuns ? '（' + s.excludedRuns + ' 天被排除）' : ''));
+  }
   lines.push('账本 ' + historyPath() + '（' + s.runs + ' 条记录，每日折叠）');
   return lines.join('\n');
 }

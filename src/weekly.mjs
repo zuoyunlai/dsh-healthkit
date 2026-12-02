@@ -122,8 +122,12 @@ export function buildDigest(result, opts) {
   if (metrics) {
     lines.push('');
     lines.push('运行数据：' + [
+      // 2026-12-02 反哺 #17：原来只输出「第二次运行 还没有」，半截话还暴露了内部状态名。
+      // 与 metrics.renderMetrics 的措辞对齐，带上「为什么还没有」。
       (metrics.secondRun && metrics.secondRun.returnedAfter7d !== null
-        ? '第二次运行 ' + (metrics.secondRun.returnedAfter7d ? '是' : '还没有')
+        ? (metrics.secondRun.returnedAfter7d
+          ? '第二次运行：是（有效 ' + metrics.secondRun.effectiveRuns + ' 次 / ' + metrics.secondRun.distinctDays + ' 天，跨 ' + metrics.secondRun.spanDays + ' 天）'
+          : '第二次运行：还没有（有效 ' + metrics.secondRun.effectiveRuns + ' 次，跨度不到 7 天）')
         : null),
       (metrics.adoption && typeof metrics.adoption.rate === 'number' ? '采纳率 ' + metrics.adoption.rate + '%' : null),
       (metrics.falsePositive && typeof metrics.falsePositive.rate === 'number' ? '误报率 ' + metrics.falsePositive.rate + '%' : null),

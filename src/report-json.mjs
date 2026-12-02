@@ -79,6 +79,7 @@ export function buildChecks(result, opts) {
 // 竞品 @moonquake2004/dsh-doctor 的做法：字段 opt-in、缺席时完全不存在，老消费者 byte-stable。
 export function buildRemediation(result, opts) {
   const o = opts || {};
+  const only = o.onlyFps instanceof Set ? o.onlyFps : null;
   const byFp = new Map();
   (result.allFindings || []).forEach(function (f) { byFp.set(f.fp, f); });
   const seen = new Set();
@@ -88,6 +89,7 @@ export function buildRemediation(result, opts) {
   rows.forEach(function (r) {
     const f = byFp.get(r.fp);
     if (!f || !f.fixHint || seen.has(f.fp)) return;
+    if (only && !only.has(f.fp)) return;
     seen.add(f.fp);
     out.push('[' + f.ruleId + '] ' + String(f.fixHint));
   });
@@ -96,6 +98,7 @@ export function buildRemediation(result, opts) {
     .sort(function (a, b) { return (ORDER[a.severity] === undefined ? 9 : ORDER[a.severity]) - (ORDER[b.severity] === undefined ? 9 : ORDER[b.severity]); })
     .forEach(function (f) {
       if (!f.fixHint || seen.has(f.fp) || f.advisory === true) return;
+      if (only && !only.has(f.fp)) return;
       seen.add(f.fp);
       out.push('[' + f.ruleId + '] ' + String(f.fixHint));
     });
@@ -159,7 +162,7 @@ export function buildGateEnvelope(result, opts) {
   const baseline = o.baseline;
   if (!baseline || !Array.isArray(baseline.fps)) {
     env.mode = 'absolute';
-    env.note = '没有基线快照：本次按绝对状态判定（老行为）。跑一次 audit_run 记账后即启用基线门。';
+    env.note = '没有基线快照：本次按绝对状态判定（老行为）。跑一次 audit mode=run 记账后即启用基线门。';
     return env;
   }
   // 退役指纹并入基线：退役不等于修好，但也不该每轮都被算成「新增」去卡 CI。
@@ -194,8 +197,57 @@ export function buildGateEnvelope(result, opts) {
     : fudged
     ? '本次新增 ' + newWarn.length + ' 条 WARN（少于 ' + GATE_FUDGE_MIN + ' 条），按 fudge 口径不下判；新增 FAIL 永不放过。'
     : (exit === 0 ? '相对基线没有新增问题；' + env.suppressed + ' 条存量不计入门。' : '相对基线有新增问题。');
+  // 2026-12-02 反哺 #2：修法必须跟「新增」对齐。修前 remediation 走全量 findings，8 条里 7 条
+  // 不在列表里——CI 读者拿到的修法与 problems 对不上号。这里把修法按 fresh 拆成两段；
+  // 老字段 remediation 保持原样（byte-stable），新字段缺席时完全不出现。
+  if (Array.isArray(env.remediation)) {
+    const freshFps = new Set(env.checks.filter(function (c) { return c.fresh === true && c.gating !== false; }).map(function (c) { return c.fp; }));
+    env.remediationFresh = buildRemediation(result, Object.assign({}, o, { onlyFps: freshFps }));
+    const freshSet = new Set(env.remediationFresh);
+    env.remediationExisting = env.remediation.filter(function (s) { return !freshSet.has(s); });
+  }
   return env;
 }
+
+// 门禁的人读渲染：**工具面与 CLI 共用这一份**。
+// 2026-12-02 反哺 #2 的根因就是同一段逻辑写了两遍：CLI 读 `c.fresh`（对），工具面读 `c.suppressed`
+// （字段根本不存在，于是存量全列出来）。收敛成纯函数后，两处都只做「拼前缀 + 输出」。
+export function renderCheckLines(env, opts) {
+  const o = opts || {};
+  const RANK = { FAIL: 0, WARN: 1, PASS: 2 };
+  const L = [];
+  const visible = env.checks
+    .filter(function (c) { return c.status !== 'PASS' && c.gating !== false && (env.mode !== 'gate' || c.fresh === true); })
+    .sort(function (a, b) { return (RANK[a.status] === undefined ? 9 : RANK[a.status]) - (RANK[b.status] === undefined ? 9 : RANK[b.status]); });
+  if (visible.length) {
+    L.push('');
+    visible.slice(0, Number.isFinite(o.limit) ? o.limit : 12).forEach(function (c) {
+      L.push('  [' + c.status + ']' + (env.mode === 'gate' ? '（新增）' : '') + c.id + ' ' + c.name);
+    });
+  } else if (env.mode === 'gate') {
+    L.push('');
+    L.push('  （相对基线没有新增问题）');
+  }
+  if (Array.isArray(env.remediation) && env.remediation.length) {
+    L.push('');
+    // 同一条修法会被多条发现共享（R17 跨目录、R3 多条条目），按文案去重后再列。
+    const uniq = function (arr) { const seen = new Set(); return (arr || []).filter(function (s) { if (seen.has(s)) return false; seen.add(s); return true; }); };
+    if (env.mode === 'gate' && Array.isArray(env.remediationFresh)) {
+      const freshU = uniq(env.remediationFresh);
+      L.push('修法（本次新增）：' + (freshU.length ? '' : '（无）'));
+      freshU.slice(0, 8).forEach(function (s, i) { L.push('  ' + (i + 1) + '. ' + s); });
+      if (Array.isArray(env.remediationExisting) && env.remediationExisting.length) {
+        L.push('修法（存量，不进门禁）：');
+        uniq(env.remediationExisting).slice(0, 8).forEach(function (s, i) { L.push('  ' + (i + 1) + '. ' + s); });
+      }
+    } else {
+      L.push('修法（有序）：');
+      uniq(env.remediation).slice(0, 8).forEach(function (s, i) { L.push('  ' + (i + 1) + '. ' + s); });
+    }
+  }
+  return { lines: L, visible: visible };
+}
+
 
 // 全量 JSON 报告：给「要读全部细节」的消费方（不是 CI 门）。
 export function buildJsonReport(result, opts) {

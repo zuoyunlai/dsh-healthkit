@@ -169,9 +169,13 @@ export function collect(ctxOpts) {
   }
 
   var candidates = ['', 'profiles', 'logs', 'storages'];
+  // 2026-12-02 反哺 #15：区分「扫了、没有」与「没扫成」。前者是实测（MEASURED），
+  // 后者才是真降级（UNKNOWN）——「未发现成本记账文件」不该让不装记账的用户 CI 永远 exit 1。
+  var scannedOk = 0;
   for (var c = 0; c < candidates.length; c++) {
     var d = path.join(home, candidates[c]);
     var fs2 = listFiles(d);
+    if (exists(d)) scannedOk++;
     for (var f = 0; f < fs2.length; f++) {
       if (/usage/i.test(fs2[f]) && /[.]json$/.test(fs2[f])) {
         var st2 = null; try { st2 = fs.statSync(path.join(d, fs2[f])); } catch (e) { st2 = null; }
@@ -180,11 +184,17 @@ export function collect(ctxOpts) {
     }
   }
 
+  // 至少扫到 home 本身（`''` 候选）才算「扫过」；一个目录都不存在说明 DSH_HOME 都不对，属真降级。
+  facts.costTrackerScanned = scannedOk > 0;
+
   var topDirs = listDirs(home);
   for (var t = 0; t < topDirs.length; t++) {
     var dp = path.join(home, topDirs[t]);
-    var w = walk(dp, { maxDepth: 5 });
-    facts.disk.push({ name: topDirs[t], bytes: w.bytes, files: w.files, oldestAgeDays: daysAgo(w.oldest), truncated: w.truncated });
+    // 2026-12-02 反哺 #9(b)：原来 maxDepth 5 —— trash 最深 8 层，第 6 层以下 44% 的文件没算进去，
+    // 220 MB 报成 54 MB。提到 8；深度仍超限时 truncated=true 且 deepSkipped 记数，R17 会说清是「深度超限」。
+    var w = walk(dp, { maxDepth: 8 });
+    facts.disk.push({ name: topDirs[t], bytes: w.bytes, files: w.files, oldestAgeDays: daysAgo(w.oldest), truncated: w.truncated,
+      implausibleMtime: w.implausible, deepSkipped: w.deepSkipped });
     if (w.files > 0 && w.bytes > 0) {
       // C2：标记文件名取 allowlist.engineAssetMarkers（原来这里硬编码 provenance.json，
       // 配置项存在却从不被读——正是 V06 那种「配置是空壳」的同类复发）。

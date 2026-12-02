@@ -32,7 +32,7 @@ export function deriveSignals(facts) {
   const sig = {
     fetchProviders: [], searchProviders: [], takeovers: [],
     modelProviders: [], modelPolicies: [], compactionAuto: null,
-    memoryPlugins: [], memoryLayers: [], permission: null,
+    memoryPlugins: [], memoryLayers: [], permissions: [],
     blockedDomains: [], allowedUrlHosts: [], automationBundles: [],
     profiles: [],
   };
@@ -71,11 +71,15 @@ export function deriveSignals(facts) {
         }
       }
       if (c.defaultPreset || c.presets) {
-        sig.permission = {
+        // 2026-12-02 反哺 #4：原来写的是 `sig.permission = {...}`——单值覆盖，按 profile 字母序遍历，
+        // 最后一个声明了 defaultPreset 的 profile 把前面的全盖掉。实测 desktop 是 danger-full-access
+        // （R7a 判 P0），矩阵却显示「默认档位 workspace-write」——同一事实三种说法，根因就在这一行。
+        // 改成 per-profile 数组，securityBoundary 逐个看、谁危险点名谁。
+        sig.permissions.push({
           profile: p.name,
           defaultPreset: c.defaultPreset || null,
           presets: Object.keys(c.presets || {}),
-        };
+        });
       }
       if (Array.isArray(c.blockedDomains)) sig.blockedDomains = sig.blockedDomains.concat(c.blockedDomains);
       if (Array.isArray(c.allowedUrlHosts)) sig.allowedUrlHosts = sig.allowedUrlHosts.concat(c.allowedUrlHosts);
@@ -182,21 +186,19 @@ const DETECT = {
       }
     }
     if (!declaredProviders) return { status: 'unknown', detail: '未读到模型 provider 配置', evidence: [] };
-    if (missing.length) {
-      return {
-        status: 'degraded',
-        detail: missing.length + ' 个 provider 声明了模型但没有压缩策略：' + missing.join('、') +
-          (empty.length ? '；另有 ' + empty.length + ' 个空壳 provider（0 模型，不计缺口）：' + empty.join('、') : ''),
-        evidence: sig.modelProviders.map((x) => x.id),
-        extra: { declaredProviders, declaredModels, missing, empty },
-      };
-    }
+    // 2026-12-02 反哺 #5：B1 把「缺压缩策略」判成 degraded（「有实现但失效」）——语义错位。
+    // 压缩策略归「上下文预算」域，R13 已经在报覆盖率；模型路由本身只要 provider 声明了模型就是
+    // present，静态层面看不出「路由失效」（apiKeyEnv 有没有效要运行时才知道）。
+    // 缺策略的 provider 仍点名，但作为附注而不是失效判词。
+    const notes = [];
+    if (missing.length) notes.push(missing.length + ' 个 provider 缺压缩策略（见 R13）：' + missing.join('、'));
+    if (empty.length) notes.push(empty.length + ' 个空壳 provider（0 模型，不计）：' + empty.join('、'));
+    if (policyOnly.length) notes.push(policyOnly.length + ' 个策略指向未声明的 provider：' + policyOnly.join('、'));
     return {
       status: 'present',
-      detail: declaredProviders + ' 个 provider（' + declaredModels + ' 个模型）压缩策略全覆盖' +
-        (empty.length ? '；' + empty.length + ' 个空壳 provider（0 模型）不计：' + empty.join('、') : '') +
-        (policyOnly.length ? '；策略里另有未声明的 provider：' + policyOnly.join('、') : ''),
-      evidence: [],
+      detail: declaredProviders + ' 个 provider（' + declaredModels + ' 个模型）可路由' + (notes.length ? '；' + notes.join('；') : ''),
+      evidence: sig.modelProviders.map((x) => x.id),
+      extra: { declaredProviders, declaredModels, missing, empty, policyOnly },
     };
   },
   sessionPersist(facts, sig) {
@@ -310,23 +312,34 @@ const DETECT = {
   },
   costVisibility(facts, sig) {
     const c = (facts && facts.costTracker) || null;
-    if (!c) return { status: 'degraded', detail: '未发现成本记账文件', evidence: [] };
+    // 2026-12-02 反哺 #5：「未发现成本记账文件」是**没有实现**（missing），不是「有实现但失效」（degraded）。
+    // 六态里 degraded 的定义是「装了不顶用」，这里连装都没装。
+    if (!c) return { status: 'missing', detail: '未发现成本记账文件', evidence: [] };
     if (typeof c.ageDays === 'number' && c.ageDays > 3) {
       return { status: 'degraded', detail: '记账文件已停更 ' + c.ageDays + ' 天', evidence: [c.file] };
     }
     return { status: 'present', detail: '记账 ' + (c.ageDays === null ? '时间未知' : c.ageDays + ' 天前更新'), evidence: [c.file] };
   },
   securityBoundary(facts, sig) {
-    if (!sig.permission) return { status: 'unknown', detail: '未读到权限预设配置', evidence: [] };
-    const p = sig.permission;
-    if (p.defaultPreset === 'danger-full-access') {
-      return { status: 'degraded', detail: '默认档位 = danger-full-access', evidence: [] };
-    }
+    if (!sig.permissions.length) return { status: 'unknown', detail: '未读到权限预设配置', evidence: [] };
     const blocked = sig.blockedDomains.length, allowed = sig.allowedUrlHosts.length;
+    const summary = sig.permissions.map((p) => p.profile + '=' + (p.defaultPreset || '未声明')).join('、');
+    // 2026-12-02 反哺 #4：任一 profile 开了 danger-full-access 就是它自己的 P0（R7a），矩阵必须点名。
+    const risky = sig.permissions.filter((p) => p.defaultPreset === 'danger-full-access');
+    if (risky.length) {
+      return {
+        status: 'degraded',
+        detail: '默认档位 = danger-full-access（' + risky.map((p) => p.profile).join('、') + '）；各 profile：' + summary +
+          ' · 域名黑名单 ' + blocked + ' / 白名单 ' + allowed,
+        evidence: [],
+        extra: { risky: risky.map((p) => p.profile), profiles: summary },
+      };
+    }
     return {
       status: 'present',
-      detail: '默认档位 ' + p.defaultPreset + '（预设 ' + p.presets.length + ' 个）· 域名黑名单 ' + blocked + ' / 白名单 ' + allowed,
+      detail: '各 profile 默认档位：' + summary + ' · 域名黑名单 ' + blocked + ' / 白名单 ' + allowed,
       evidence: [],
+      extra: { profiles: summary },
     };
   },
   codeEngineering(facts, sig) {
@@ -405,14 +418,14 @@ export function ladderOf(row) {
   if (gap === 'redundant') {
     L.push('① 配置层：确认这几条是不是都真的在用（cordis.patch.yml 里有 disabled / enabled 的可以关掉不用的）');
     L.push('② provider 层：若其中有 @deepseek-ai/* 的，优先留内置那条，第三方作为补充');
-    L.push('③ 插件层：先别装。多实现本身不是问题，抢同一工具位才是——跑 audit_trim 看谁是主力');
+    L.push('③ 插件层：先别装。多实现本身不是问题，抢同一工具位才是——跑 audit_capabilities mode=trim 看谁是主力');
     L.push('④ 习惯层：给「什么时候用哪个」定一条默认路径，别每轮都靠现场挑');
     return L;
   }
   if (gap === 'conflicting') {
     L.push('① 配置层：两个实现同时生效通常是一个配置没收干净——先看能不能只留一个（这是最省事的一步）');
     L.push('② provider 层：确认宿主 provider 与插件 provider 谁是当前唯一入口');
-    L.push('③ 插件层：配置层收不干净、provider 层也定不下唯一入口时才考虑卸掉其中一个（卸载不可逆，先跑 audit_trim 看代价）');
+    L.push('③ 插件层：配置层收不干净、provider 层也定不下唯一入口时才考虑卸掉其中一个（卸载不可逆，先跑 audit_capabilities mode=trim 看代价）');
     L.push('④ 习惯层：明确「抓取走宿主还是走插件」，避免两套结果混着信');
     return L;
   }

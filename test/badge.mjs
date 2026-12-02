@@ -81,5 +81,50 @@ ok('client 的敲门请求带 once 守卫', /shared\.asked/.test(clientSrc));
 ok('图标红点是 props 驱动（图标里不许用 hooks）',
   /if \(!\(props && props\.alert\)\) return svg;/.test(clientSrc));
 
+// ⑥ 2026-12-02 反哺 #24：开机验回的摘要进 badge，chip 的优先级由 Host 判（可测）。
+// 规则：回归 > P0 > 修好；muted 不敲门（用户已处理过的事）。
+{
+  const writeVerify = (o) => {
+    const d = path.join(home, 'dsh-healthkit', 'verify');
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, 'last.json'), JSON.stringify(Object.assign({
+      hasPending: true, at: new Date().toISOString(), fixed: [], stillThere: [], muted: [], regressions: [],
+    }, o)));
+  };
+  const arr = (n, prefix) => Array.from({ length: n }, (_, i) => ({ ruleId: prefix, fp: prefix + '#' + i, title: 'x' }));
+  // 当前账本最后一条 p0=0；验回里有 2 条回归 → chip 必须是 regress
+  writeVerify({ regressions: arr(2, 'R9'), stillThere: arr(3, 'R1') });
+  let vb = collectBadge();
+  ok('badge 带验回摘要', !!vb.change && vb.change.regressions === 2, JSON.stringify(vb.change));
+  ok('验回摘要带时间与年龄', typeof vb.change.at === 'string' && typeof vb.change.ageDays === 'number', JSON.stringify(vb.change));
+  ok('回归优先：chip=regress', vb.chip.kind === 'regress' && vb.chip.n === 2, JSON.stringify(vb.chip));
+  // 加一条 P0 账本：回归仍高于 P0
+  append(mk(6.0, 1), {});
+  vb = collectBadge();
+  ok('回归仍高于 P0', vb.chip.kind === 'regress', JSON.stringify(vb.chip));
+  // 回归清零后，P0 高于「修好」
+  writeVerify({ regressions: [], fixed: arr(2, 'R2') });
+  vb = collectBadge();
+  ok('无回归时 P0 优先于修好', vb.chip.kind === 'p0' && vb.chip.n === 1, JSON.stringify(vb.chip));
+  // P0 清零 → 报「修好」正反馈
+  append(mk(9.9, 0), {});
+  vb = collectBadge();
+  ok('P0 清零后报修好条数', vb.chip.kind === 'fixed' && vb.chip.n === 2, JSON.stringify(vb.chip));
+  ok('muted 不进门（即便有静音）', (() => { writeVerify({ muted: arr(3, 'R3'), fixed: [] }); return collectBadge().chip.kind === null; })(), JSON.stringify(collectBadge().chip));
+  // 删掉验回：chip 回到 null，change 为 null，仍不报错
+  fs.rmSync(path.join(home, 'dsh-healthkit', 'verify'), { recursive: true, force: true });
+  vb = collectBadge();
+  ok('无验回时 change=null 且 chip=null', vb.change === null && vb.chip.kind === null, JSON.stringify({ change: vb.change, chip: vb.chip }));
+}
+
+// ⑦ 客户端只做文案映射，优先级不在 client 侧重算（否则 Host/client 两套判据会漂）
+{
+  const clientSrc = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  ok('client 读 badge.chip 而不是自己算优先级', /b\.chip\.kind/.test(clientSrc));
+  ok('client 不再自己比较 regressions/fixed 大小',
+    !/ch\.regressions > 0/.test(clientSrc) && !/ch\.fixed > 0/.test(clientSrc));
+  ok('client 有回归/修好两条文案', /chipRegress/.test(clientSrc) && /chipFixed/.test(clientSrc));
+}
+
 fs.rmSync(home, { recursive: true, force: true });
-console.log('badge: 通过（' + n + ' 项断言 · 便宜入口/回环/路由/客户端单源）');
+console.log('badge: 通过（' + n + ' 项断言 · 便宜入口/回环/路由/客户端单源/验回 chip）');

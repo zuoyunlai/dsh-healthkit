@@ -25,13 +25,15 @@ const tools = buildTools({}).length;
 const testGroups = (pkg.scripts.test.match(/node \.\/test\//g) || []).length;
 
 // ① 工具表行数 == 实际工具数
-const tableRows = (readme.match(/^\| `audit_[a-z]+`/gm) || []).length;
+// 2026-12-02：工具面有裸 `audit`（无下划线），正则要允许 _xxx 可选。
+const tableRows = (readme.match(/^\| `audit(?:_[a-z]+)?`/gm) || []).length;
 ok('README 工具表行数应等于实际工具数（' + tools + '）', tableRows === tools, 'table=' + tableRows + ' actual=' + tools);
 
 // ② 标题里的中文数字也要对
 const CN = { 10: '十', 11: '十一', 12: '十二', 13: '十三', 14: '十四', 15: '十五', 16: '十六', 17: '十七', 18: '十八', 19: '十九', 20: '二十' };
 const want = CN[tools] || String(tools);
-ok('README 标题的「' + want + '个工具」要与实际一致', readme.indexOf('## ' + want + '个工具') !== -1,
+// 2026-12-02：标题允许「7 个工具」（数字与「个」之间可有空格），别为了迁就测试改排版。
+ok('README 标题的「' + want + '个工具」要与实际一致', new RegExp('^## ' + want + '\\s*个工具', 'm').test(readme),
   (readme.match(/^## .*个工具.*$/m) || [''])[0]);
 
 // ③ 不许残留旧数字（这是上次真的漂了的地方）

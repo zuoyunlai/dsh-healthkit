@@ -67,6 +67,20 @@ export const CERTAINTY = {
 // `credentials: 'same-origin'` 是 fetch 的选项，不是「读凭据」。先把它抹掉再判。
 const FETCH_CRED_OPTION = /credentials\s*:\s*['"][^'"]*['"]/g;
 
+// 2026-12-02 反哺 #3：XML/SVG/JSON-Schema 的**命名空间 URI** 不是网络请求。
+// 带 SVG 的插件几乎都有 xmlns="http://www.w3.org/2000/svg"——本机 30 个插件里 5 个因此被判
+// 「uses plaintext http:// to www.w3.org」。扫行为代码前先把它们抹掉（与 FETCH_CRED_OPTION 同一手法）。
+const NAMESPACE_HOSTS = [
+  'www.w3.org', 'w3.org',
+  'schemas.microsoft.com', 'schemas.openxmlformats.org', 'openxmlformats.org',
+  'ns.adobe.com', 'xmlns.com', 'purl.org', 'schemas.xmlsoap.org', 'xmlsoap.org',
+  'json-schema.org', 'xml.org', 'iana.org',
+];
+const NAMESPACE_URI = new RegExp(
+  'https?:\\/\\/(?:' + NAMESPACE_HOSTS.map((h) => h.replace(/\./g, '\\.')).join('|') + ')\\/[^\\s\'"`)]*',
+  'gi'
+);
+
 export const SIGNALS = {
   'fs-read': [/\breadFileSync\s*\(/, /\breaddirSync\s*\(/, /\bstatSync\s*\(/, /\bexistsSync\s*\(/, /\bcreateReadStream\s*\(/, /\blstatSync\s*\(/],
   'fs-write': [/\bwriteFileSync\s*\(/, /\bappendFileSync\s*\(/, /\bmkdirSync\s*\(/, /\brmSync\s*\(/, /\brenameSync\s*\(/, /\bcpSync\s*\(/, /\bunlinkSync\s*\(/, /\bwriteFile\s*\(/],
@@ -123,14 +137,23 @@ function walk(dir, out, budget) {
   }
 }
 
-function redLinesOf(pkg, caps, text) {
+function redLinesOf(pkg, caps, evidence, text) {
   const red = [];
+  // 2026-12-02 反哺 #3：红线必须继承成员 token 的最低确定性。`credentials` 是 heuristic
+  // （只要出现 credentials 这个词就命中），此前它直接参与红线判定、还以肯定语气输出——
+  // 正是 SECURITY.md 里「不承诺体检 = 安全审计」那条边界被越过的地方。
+  const certOf = (token) => {
+    const hit = (evidence || []).filter((e) => e.token === token);
+    if (!hit.length) return 'confirmed';
+    return hit.some((e) => e.certainty === 'heuristic') ? 'heuristic' : 'confirmed';
+  };
+  const tag = (token) => (certOf(token) === 'heuristic' ? '（静态信号，可能只是词形，需人工复核）' : '');
   // 与目录里最高频的那条红线原文对齐（872 条用了它）
   if (caps.indexOf('credentials') !== -1 && caps.indexOf('network') !== -1) {
-    red.push('reads credentials/secrets AND has network access');
+    red.push('reads credentials/secrets AND has network access' + tag('credentials') + tag('network'));
   }
   if (caps.indexOf('shell') !== -1 && caps.indexOf('network') !== -1) {
-    red.push('spawns processes AND has network access');
+    red.push('spawns processes AND has network access' + tag('shell') + tag('network'));
   }
   const post = (pkg.scripts && (pkg.scripts.postinstall || pkg.scripts.install || pkg.scripts.preinstall)) || '';
   if (post) red.push('runs code at install time (postinstall)');
@@ -154,7 +177,7 @@ export function disclosePackage(dir, opts) {
   const caps = [];
   const evidence = [];
   // 抹掉 fetch 的 credentials 选项：`credentials: 'same-origin'` 不是「读凭据」
-  const scanText = text.replace(FETCH_CRED_OPTION, ' ');
+  const scanText = text.replace(FETCH_CRED_OPTION, ' ').replace(NAMESPACE_URI, ' ');
   for (const t of CAPABILITY_TOKENS) {
     if (t === 'network') {
       const r = networkHit(scanText);
@@ -175,7 +198,7 @@ export function disclosePackage(dir, opts) {
     // 与目录字段兼容的 `capabilities` 之上，再给每条的确定性与样本：
     // heuristic（只命中词形）不该被当成「它真的在读凭据」。
     capabilityEvidence: evidence,
-    capabilityRedLines: redLinesOf(pkg, caps, scanText),
+    capabilityRedLines: redLinesOf(pkg, caps, evidence, scanText),
     capabilityCheckedAt: new Date(o.now || Date.now()).toISOString(),
     scanned: { files: found.length, bytes: budget.bytes, capped: budget.files >= MAX_FILES || budget.bytes >= MAX_BYTES },
     // 读不到 / 没读的东西明写：静态披露最坏的用法是让人以为「没列出来就是没有」
@@ -231,6 +254,10 @@ export function renderDisclosure(d) {
   for (const p of d.plugins) {
     L.push('· ' + p.name + (p.version ? '@' + p.version : ''));
     L.push('  能力：' + (p.capabilities.length ? p.capabilities.join(' / ') : '（未命中任何信号）'));
+    // 2026-12-02 反哺 #3：人读渲染也要标出哪些 token 只是词形命中——红线里已经带了 tag，
+    // 这里再给一份清单，避免读者把「出现过 credentials 这个词」读成「它真的在读凭据」。
+    const heur = (p.capabilityEvidence || []).filter((e) => e.certainty === 'heuristic').map((e) => e.token);
+    if (heur.length) L.push('  ⚠ 词形启发式（可能只是变量名/注释，需人工复核）：' + heur.join(' / '));
     if (p.capabilityRedLines.length) L.push('  红线：' + p.capabilityRedLines.join('；'));
     if (p.scanned.capped) L.push('  ⚠ 扫描到上限（' + p.scanned.files + ' 文件 / ' + Math.round(p.scanned.bytes / 1024) + 'KB），结论可能不完整');
   }

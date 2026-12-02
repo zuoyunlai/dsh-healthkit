@@ -82,5 +82,26 @@ ok('应拒绝删除含受保护项的批次', r.purged.indexOf('20990101-000000'
 ok('被拒绝的批次目录必须还在', fs.existsSync(badDir));
 ok('正常批次应被删除', r.purged.indexOf('20990102-000000') !== -1 && !fs.existsSync(goodDir));
 
+// 2026-12-02 反哺 #9(a)：体检器自己的过期回收区必须出现在 scan 里，且只能 purge（不能 apply）。
+// 修前 scan 从不清 trash/ —— 本机实测 220 MB / 7,109 文件躺着、preview 却不列。
+{
+  const oldBatch = '20200101-000000';
+  const oldDir = path.join(trashDir(), oldBatch);
+  fs.mkdirSync(path.join(oldDir, 'items'), { recursive: true });
+  fs.writeFileSync(path.join(oldDir, 'manifest.json'), JSON.stringify({
+    batch: oldBatch, createdAt: stamp(30), restoreBefore: stamp(-23),
+    totals: { bytes: 10, files: 1, entries: 1 }, items: [],
+  }), 'utf8');
+  fs.writeFileSync(path.join(oldDir, 'items', 'x.txt'), 'x', 'utf8');
+  const { scan, apply } = await import('../src/clean.mjs');
+  const s = scan({});
+  const g = s.groups.find((x) => x.id === 'auditkit-trash-expired');
+  ok('过期回收区应出现在 scan 里', !!g);
+  ok('过期回收区标 via=purge', g && g.via === 'purge');
+  ok('过期回收区应列出该批次', g && g.entries.some((e) => e.path.indexOf(oldBatch) !== -1));
+  const denied = apply(['auditkit-trash-expired'], { dryRun: true });
+  ok('apply 必须拒绝 purge 组（不能把垃圾搬回垃圾堆）', denied.ok === false || (denied.skipped || []).some((x) => /purge/.test(x)), JSON.stringify(denied));
+}
+
 fs.rmSync(home, { recursive: true, force: true });
-console.log('clean-guard: 通过（' + n + ' 项断言 · ' + PROTECTED_NAMES.length + ' 个受保护名 × 3 位置 + purge 二次校验）');
+console.log('clean-guard: 通过（' + n + ' 项断言 · ' + PROTECTED_NAMES.length + ' 个受保护名 × 3 位置 + purge 二次校验 + 自家回收区）');

@@ -17,6 +17,8 @@ import { scan as cleanScan, PROTECTED_NAMES as CLEAN_PROTECTED } from './clean.m
 import { buildMatrix } from './capability-map.mjs';
 import { productMetrics } from './metrics.mjs';
 import { readLastVerify, timeline as verifyTimeline } from './verify.mjs';
+// 2026-12-02 反哺 #26：守门人首屏要「上次变更 / 现状 / 回滚点」，数据来自快照与 boot 探针。
+import { listCheckpoints, bootPreflight } from './recovery.mjs';
 
 const PREFIX = '/dsh-healthkit-panel';
 
@@ -28,20 +30,62 @@ const PREFIX = '/dsh-healthkit-panel';
 // 语义也诚实——它给的是「上次体检发现的 P0」，不是「现在有 P0」。
 export const BADGE_SCHEMA = 'dsh-healthkit/badge/v1';
 
-export function collectBadge() {
+// 2026-12-02 反哺 #24（推式通知）：badge 原来只读账本最后一行，于是「这次重启修好了几条 /
+// 有没有回归」这条最有敲门价值的信息在侧栏标签上永远不出现——而它其实早就算好了
+// （index.js 的 startupVerify 把摘要写进 plugin-status.json 与 verify/last.json）。
+// 这里把验回摘要一并吐出：读的是小文件、不跑体检、不写状态，仍然是便宜入口。
+function verifyChange(home) {
+  try {
+    const v = readLastVerify(home);
+    if (!v || !v.at) return null;
+    const at = String(v.at);
+    const ageDays = (function () {
+      const t = Date.parse(at);
+      if (!Number.isFinite(t)) return null;
+      const d = Math.floor((Date.now() - t) / 86400000);
+      return d >= 0 && d < 36500 ? d : null;
+    })();
+    return {
+      at: at,
+      ageDays: ageDays,
+      fixed: (v.fixed || []).length,
+      stillThere: (v.stillThere || []).length,
+      muted: (v.muted || []).length,
+      regressions: (v.regressions || []).length,
+    };
+  } catch (e) { return null; }
+}
+
+// 2026-12-02 反哺 #24：chip 的**优先级判定放在 Host**（可测），client 只按 kind 选文案。
+// 规则：回归 > P0 > 修好。不报 muted——被静音是「用户已经处理过的事」，不该敲门。
+function chipOfBadge(p0, change) {
+  if (change && Number(change.regressions) > 0) return { kind: 'regress', n: Number(change.regressions) };
+  if (Number(p0) > 0) return { kind: 'p0', n: Number(p0) };
+  if (change && Number(change.fixed) > 0) return { kind: 'fixed', n: Number(change.fixed) };
+  return { kind: null, n: 0 };
+}
+
+export function collectBadge(home) {
   let last = null;
   try {
     const rows = loadHistory();
     last = rows.length ? rows[rows.length - 1] : null;
   } catch (e) { last = null; }
-  if (!last) return { schema: BADGE_SCHEMA, hasRun: false, p0: 0, p1: 0, score: null, at: null };
+  const change = verifyChange(home);
+  const p0 = last ? Number(last.p0 || 0) : 0;
+  const chip = chipOfBadge(p0, change);
+  if (!last) return { schema: BADGE_SCHEMA, hasRun: false, p0: 0, p1: 0, score: null, at: null, change: change, chip: chip };
   return {
     schema: BADGE_SCHEMA,
     hasRun: true,
-    p0: Number(last.p0 || 0),
+    p0: p0,
     p1: Number(last.p1 || 0),
     score: typeof last.total === 'number' ? last.total : null,
     at: last.at || null,
+    // 2026-12-02 反哺 #24：开机验回的摘要（哪次重启、修好/还在/静音/回归各几条）。
+    change: change,
+    // 侧栏标签该显示什么：{ kind: 'regress'|'p0'|'fixed'|null, n }
+    chip: chip,
   };
 }
 
@@ -50,7 +94,7 @@ export function collectBadge() {
 export const PANEL_SCHEMA = 'dsh-healthkit/panel/v1';
 export const PANEL_REQUIRED_KEYS = [
   'schema', 'at', 'score', 'raw', 'band', 'bands', 'count', 'retired', 'product',
-  'p0', 'p1', 'p2', 'info', 'headline', 'trend', 'items', 'plan', 'clean', 'trim', 'capabilities', 'dims',
+  'p0', 'p1', 'p2', 'info', 'headline', 'trend', 'items', 'plan', 'clean', 'trim', 'capabilities', 'dims', 'gate',
 ];
 
 // 略短于引擎的事实缓存 TTL（cache.mjs 的 60s）：页面的 60 秒自刷新每次都落在
@@ -280,7 +324,7 @@ export function collectSummary() {
       latest: h.latest,
       delta: h.delta,
       sparkline: h.sparkline || '',
-      // 逐日点（按天折叠）：趋势语义，给 API / audit_trend 用。
+      // 逐日点（按天折叠）：趋势语义，给 API / audit mode=trend 用。
       series: (h.series || []).slice(-30),
       // 按次的点：面板折线用这个。同一天里改完配置再跑一次，分数变化当天就能看见，
       // 而按天折叠会把当天所有记录压成一条，改动的效果要等到明天。
@@ -298,7 +342,9 @@ export function collectSummary() {
     clean,
     trim,
     capabilities: caps,
-    retiredList: r.retired.map((f) => ({ fp: f.fp, ruleId: f.ruleId, title: f.title || '' })),
+    // 2026-12-02 反哺 #12：记档分两种语义——误报（我错了）与知情接受（我不改）。
+    retiredList: r.retired.map((f) => ({ fp: f.fp, ruleId: f.ruleId, title: f.title || '',
+      kind: (f.retired && f.retired.kind) || 'false-positive' })),
     // 维度分：引擎早就算好了（score.mjs 的 dims），只是从前没透传出去，
     // 于是面板只能给一个总分——「分数怎么来的」永远看不见。
     // 注意：不能让前端用 items 自行聚合，那是错的（disk 的 7 条全是 INFO、
@@ -328,11 +374,46 @@ export function collectSummary() {
     })(),
     timeline: (() => {
       try {
-        return verifyTimeline(r.facts.home, 12).map((t) => ({
-          at: t.at, score: t.score, delta: t.delta,
+        // 2026-12-03：开发期 agent 连跑几十次会把时间线压成「+0 / 修 0 / 静 0」噪音；
+        // 优先只显示人类/CLI 触发的快照，一条都没有时回落全量并在行上标 [agent]。
+        return verifyTimeline(r.facts.home, 12, { perDay: true }).map((t) => ({
+          at: t.at, source: t.source || 'legacy', score: t.score, delta: t.delta,
           added: t.added, fixed: t.fixed, muted: t.muted, kept: t.kept,
         }));
       } catch (e) { return []; }
+    })(),
+    // 2026-12-02 反哺 #26（守门人第 1 步）：首屏换轴的数据。
+    // 三行回答：上次动了什么（快照）→ 现在能不能起（boot）→ 回滚点在哪（可用快照）。
+    // bootPreflight 是轻量静态探针（读 package.json/patch，不扫盘），比 audit 便宜得多。
+    gate: (() => {
+      try {
+        const cps = listCheckpoints(r.facts.home);
+        const last = cps.length ? cps[0] : null;
+        const boot = bootPreflight(r.facts.home, {});
+        const firstBlocker = (boot.blockers || [])[0] || null;
+        const bl = last && last.baseline ? last.baseline : null;
+        return {
+          boot: {
+            canBoot: !!boot.canBoot,
+            blockers: (boot.blockers || []).length,
+            warnings: (boot.warnings || []).length,
+            firstBlocker: firstBlocker ? { code: firstBlocker.code, profile: firstBlocker.profile || '', detail: firstBlocker.detail || '' } : null,
+          },
+          lastCheckpoint: last ? {
+            id: last.id, at: last.at, reason: last.reason || '',
+            files: typeof last.files === 'number' ? last.files : 0,
+            baseline: bl,
+          } : null,
+          // 变更前后：上次快照记的 boot/分数 vs 现在
+          change: bl ? {
+            bootBefore: bl.canBoot, bootAfter: !!boot.canBoot,
+            scoreBefore: typeof bl.score === 'number' ? bl.score : null,
+            scoreNow: typeof r.score.total === 'number' ? r.score.total : null,
+            p0Before: typeof bl.p0 === 'number' ? bl.p0 : null,
+            p0Now: typeof r.score.p0Open === 'number' ? r.score.p0Open : null,
+          } : null,
+        };
+      } catch (e) { return null; }
     })(),
   };
   // 契约自检：改字段名的人在生产端就撞墙，而不是等用户看到面板变空白。
@@ -454,6 +535,12 @@ export function pageHtml(data) {
   const trendTxt = num(d.trend.latest, 2) + (delta !== null
     ? (delta >= 0 ? ' (+' + delta + ')' : ' (' + delta + ')')
     : (runs && runs > 1 ? '（首日基线）' : '（首次）'));
+  // 2026-12-02 反哺 #10：趋势只统计人/自动化触发的运行（history.stats 的 seriesBasis），
+  // 卡片上要说明「账本里总共有多少条、其中人触发多少」，否则 59 条账本配 4 天趋势看着像 bug。
+  const hRuns = typeof d.trend.humanRuns === 'number' ? d.trend.humanRuns : null;
+  const trendSub = (d.trend.daysTracked || 0) + ' 天有记录'
+    + (hRuns !== null ? ' · 人触发 ' + hRuns + ' 次' : '')
+    + (typeof d.trend.runs === 'number' ? ' · 账本 ' + d.trend.runs + ' 条' : '');
   const cleanTxt = d.clean ? mbOf(d.clean.bytes) : '未知';
   const cleanSub = d.clean ? d.clean.groups.length + ' 组可清理' : '';
   const trimV = d.trim ? num(d.trim.served) + ' / ' + num(d.trim.maxBundles) : '—';
@@ -463,9 +550,11 @@ export function pageHtml(data) {
     '<div class="card"><div class="k">总分（10 分制）</div><div class="v">' + num(d.score, 2) + '</div><div class="row">' + sevRow + '</div></div>',
     '<div class="card"><div class="k">分档</div><div class="v">' + esc(d.band) + '</div><div class="dim">' + esc(d.headline) + '</div></div>',
     '<div class="card"><div class="k">未解决 / 已退役</div><div class="v">' + num(d.count) + ' <small>/ ' + num(d.retired) + '</small></div></div>',
-    '<div class="card"><div class="k">最新分 / 记账</div><div class="v">' + esc(trendTxt) + '</div><div class="dim">' + d.trend.runs + ' 次 / ' + d.trend.daysTracked + ' 天</div>' + trendChart(d.trend.recent) + '</div>',
+    '<div class="card"><div class="k">最新分 / 记账</div><div class="v">' + esc(trendTxt) + '</div><div class="dim">' + esc(trendSub) + '</div>' + trendChart(d.trend.recent) + '</div>',
     '<div class="card"><div class="k">可清理空间</div><div class="v">' + esc(cleanTxt) + '</div><div class="dim">' + esc(cleanSub) + '</div></div>',
-    '<div class="card"><div class="k">服务插件 / 上限</div><div class="v">' + esc(trimV) + '</div><div class="dim">' + esc(trimSub) + '</div></div>',
+    // 2026-12-02 反哺 #14：B4 要求把「宿主上限」全部改成「基线，非官方上限」，只改了
+    // trim/toolface/client.js，漏了这张服务端渲染的卡片。
+    '<div class="card"><div class="k">服务插件 / 基线</div><div class="v">' + esc(trimV) + '</div><div class="dim">' + esc(trimSub) + '</div></div>',
   ].join('');
 
   // 问题清单：每条可展开看根因与修法
@@ -561,17 +650,67 @@ export function pageHtml(data) {
   const tl = d.timeline || [];
   const timelineBlock = tl.length
     ? '<h2>最近几次的变化</h2><div class="card"><ul>' + tl.slice().reverse().map(function (t) {
-        return '<li>' + esc(fmtLocal(t.at)) + ' · 分数 ' + num(t.score, 2) +
+        var srcTag = t.source === 'agent' ? ' <span class="dim">[agent]</span>' : (t.source === 'legacy' ? ' <span class="dim">[历史]</span>' : '');
+        return '<li>' + esc(fmtLocal(t.at)) + srcTag + ' · 分数 ' + num(t.score, 2) +
           '（' + (t.delta > 0 ? '+' : '') + num(t.delta, 2) + '）· 新增 ' + t.added +
           ' / 真修好 ' + t.fixed + ' / 被静音 ' + t.muted + ' · 持续 ' + t.kept + '</li>';
       }).join('') + '</ul></div>'
     : '<h2>最近几次的变化</h2><div class="card"><div class="dim">至少跑两次体检才有可比的变化（第一次是基线）。</div></div>';
 
+  // 2026-12-02 反哺 #12：退役区要能分清「误报」与「知情接受」——后者不是错误，是选择。
+  const retiredAccepted = d.retiredList.filter((x) => x.kind === 'accepted').length;
   const retiredBlock = d.retiredList.length
-    ? '<details><summary><b>已退役 ' + d.retiredList.length + ' 条</b><span class="dim">（误报记档，不再计分）</span></summary><div class="body">' +
-      d.retiredList.map(function (x) { return '<div class="kv">' + esc(x.ruleId) + ' · ' + esc(x.title) + '<div class="fp">' + esc(x.fp) + '</div></div>'; }).join('') +
+    ? '<details><summary><b>已退役 ' + d.retiredList.length + ' 条</b><span class="dim">（'
+      + (retiredAccepted ? '知情接受 ' + retiredAccepted + ' / 误报 ' + (d.retiredList.length - retiredAccepted) : '误报记档')
+      + '，不再计分）</span></summary><div class="body">' +
+      d.retiredList.map(function (x) {
+        return '<div class="kv">' + esc(x.ruleId) + ' · ' + esc(x.title)
+          + (x.kind === 'accepted' ? ' <span class="dim">[知情接受]</span>' : '')
+          + '<div class="fp">' + esc(x.fp) + '</div></div>';
+      }).join('') +
       '</div></details>'
     : '';
+
+  // 2026-12-02 反哺 #26（守门人第 1 步）：首屏先回答三个问题——
+  // 上次动了什么（最近快照 + 当时的 boot/分数）→ 现在能不能起（boot 探针）→ 回滚点在哪。
+  // 分数从「第一屏的主角」降为第二屏的指标。
+  const gateBlock = (function () {
+    const gate = d.gate;
+    if (!gate) return '';
+    const rows = [];
+    if (gate.lastCheckpoint) {
+      const cp = gate.lastCheckpoint;
+      const ch = gate.change;
+      let detail = '<code>' + esc(cp.id) + '</code>' + (cp.reason ? '（' + esc(cp.reason) + '）' : '') +
+        ' · ' + esc(fmtLocal(cp.at)) + ' · ' + num(cp.files) + ' 个文件';
+      if (ch) {
+        detail += '<br><span class="dim">当时</span> ' + (ch.bootBefore ? '可启动' : '<b style="color:#dc2626">起不来</b>') +
+          (typeof ch.scoreBefore === 'number' ? ' / ' + num(ch.scoreBefore, 2) + ' 分' : '') +
+          ' <span class="dim">→ 现在</span> ' + (ch.bootAfter ? '可启动' : '<b style="color:#dc2626">起不来</b>') +
+          (typeof ch.scoreNow === 'number' ? ' / ' + num(ch.scoreNow, 2) + ' 分' : '');
+        if (typeof ch.p0Before === 'number' && typeof ch.p0Now === 'number' && ch.p0Before !== ch.p0Now) {
+          detail += ' · P0 ' + ch.p0Before + ' → ' + ch.p0Now;
+        }
+      }
+      rows.push(['上次变更', detail]);
+    } else {
+      rows.push(['上次变更', '还没有快照。改配置前先跑 <code>audit_snapshot mode=checkpoint</code>，出事了才有得回。']);
+    }
+    const b = gate.boot || {};
+    let nowTxt = b.canBoot ? '<b style="color:#16a34a">配置可加载</b>' : '<b style="color:#dc2626">静态看起不来</b>';
+    if (b.blockers) nowTxt += ' · ' + num(b.blockers) + ' 个阻断项';
+    if (b.warnings) nowTxt += ' · ' + num(b.warnings) + ' 个警告';
+    if (b.firstBlocker) nowTxt += '：<code>' + esc(b.firstBlocker.code) + '</code>' + (b.firstBlocker.profile ? '（' + esc(b.firstBlocker.profile) + '）' : '');
+    if (d.p0 > 0) nowTxt += ' · 另有 ' + num(d.p0) + ' 条 P0 压着分数封顶';
+    rows.push(['现状', nowTxt]);
+    rows.push(['回滚点', gate.lastCheckpoint
+      ? '<code>' + esc(gate.lastCheckpoint.id) + '</code> 可用——<code>audit_snapshot mode=rollback, id=…, confirm=true</code>'
+      : '无（先建一份快照）']);
+    return '<div class="card" style="margin-bottom:14px">' + rows.map(function (r) {
+      return '<div style="display:flex;gap:10px;margin:4px 0;align-items:baseline">' +
+        '<span class="dim" style="min-width:62px;flex:none">' + r[0] + '</span><span>' + r[1] + '</span></div>';
+    }).join('') + '</div>';
+  })();
 
   return [
     '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
@@ -581,6 +720,7 @@ export function pageHtml(data) {
     '<header><h1>DSH 体检</h1><span class="dim">只读 · 不写配置 · 不联网</span>',
     '<span style="flex:1"></span><a class="btn" href="?r=' + Date.now() + '">刷新</a></header>',
     '<div class="dim" style="margin-bottom:14px">' + esc(d.headline) + ' · 更新 ' + esc(fmtLocal(d.at)) + '</div>',
+    gateBlock,
     '<div class="grid">' + cards + '</div>',
     '<h2>问题清单（点开看根因与修法）</h2>' + issues,
     '<h2>修复顺序</h2><div class="card"><ol>' + planLines.join('') + '</ol></div>',
@@ -589,7 +729,8 @@ export function pageHtml(data) {
     verifyBlock,
     timelineBlock,
     retiredBlock,
-    '<footer>数据来自本机 ~/.dsh；面板只读，清理与修复请走 audit_clean / CLI。每分钟自动刷新，数据缓存 60 秒。</footer>',
+    // 2026-12-02 反哺 #26（守门人第 3 步）：把「什么时候该跑什么」写进 UI，而不是等用户想起来。
+    '<footer>数据来自本机 ~/.dsh；面板只读。改配置前先 <code>audit_snapshot mode=checkpoint</code>，改完重启前先 <code>audit_gate mode=boot</code>。每分钟自动刷新，数据缓存 60 秒。</footer>',
     '</body></html>',
   ].join('\n');
 }

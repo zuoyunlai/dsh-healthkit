@@ -43,7 +43,7 @@ const SOURCES = {
   'memory-long': { builtin: '（宿主无内置项目索引）', search: 'project memory index 代码索引', note: '需要跨会话记住项目结构时才考虑。' },
   'context-budget': { builtin: '@deepseek-ai/dsh-compaction-basic', search: 'compaction context 压缩 上下文', note: '宿主自带压缩策略，先把它配全（覆盖率）再说加不加插件。' },
   'image-gen': { builtin: '（宿主按 provider 配置）', search: 'image generation 文生图', note: '宿主按 provider 配置就能用，插件只是换 provider。' },
-  'vision-ocr': { builtin: '（宿主按 provider 配置）', search: 'vision ocr 视觉 识图', note: '多套视觉实现会抢同一工具位——先跑 audit_trim 看谁是主力。' },
+  'vision-ocr': { builtin: '（宿主按 provider 配置）', search: 'vision ocr 视觉 识图', note: '多套视觉实现会抢同一工具位——先跑 audit_capabilities mode=trim 看谁是主力。' },
   'doc-output': { builtin: '宿主自带 office 类 skill', search: 'office docx pdf 文档', note: '宿主已覆盖，通常不需要插件。' },
   'browser': { builtin: '（宿主按需）', search: 'browser automation 浏览器 自动化', note: '浏览器自动化涉登录态，注意凭据边界。' },
   'remote-ssh': { builtin: '（宿主 remote-workspaces）', search: 'remote ssh 远程 工作区', note: '远程工作区镜像会被清理器列入「需确认」档，先知道这回事。' },

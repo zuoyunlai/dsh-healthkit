@@ -9,6 +9,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-metrics-'));
+// 2026-12-02 反哺 #10：history.stats() 不接 home 参数（读 DSH_HOME），必须显式指到 tmp，
+// 否则趋势断言会去读真实账本——那正是本测试第一次跑出 daysTracked=1 的原因。
+process.env.DSH_HOME = home;
 const dataDir = path.join(home, 'dsh-healthkit');
 fs.mkdirSync(path.join(dataDir, 'verify'), { recursive: true });
 
@@ -75,5 +78,32 @@ const empty = renderMetrics(productMetrics(home, { findingsCount: 17 }));
 ok('空数据文案里不许编采纳率', !/采纳率：[\d.]+%/.test(empty), empty);
 ok('空数据文案要出现「算不出来」', (empty.match(/算不出来/g) || []).length >= 2, empty);
 
+// 2026-12-02 反哺 #10：趋势（history.stats）默认只统计人/自动化/CLI 触发；
+// agent 顺手跑的、以及早期无 source 字段的记录不得污染曲线。文案是「近 7 天」不是「近 7 次」。
+{
+  const { stats, renderStats } = await import('../src/history.mjs');
+  const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  writeHistory([
+    { at: day(20) + 'T10:00:00Z', day: day(20), total: 9.5, p0: 0, source: 'agent' },
+    { at: day(18) + 'T10:00:00Z', day: day(18), total: 9.0, p0: 0, source: 'agent' },
+    { at: day(10) + 'T10:00:00Z', day: day(10), total: 8.0, p0: 1, source: 'human' },
+    { at: day(3) + 'T10:00:00Z', day: day(3), total: 7.0, p0: 0, source: 'cli' },
+    { at: day(2) + 'T10:00:00Z', day: day(2), total: 6.0, p0: 0 },
+  ]);
+  const s = stats({ days: 30 });
+  ok('有人的记录时按 human 口径', s.seriesBasis === 'human', s.seriesBasis);
+  ok('agent 记录被排除出趋势', s.daysTracked === 2 && s.excludedRuns === 3, 'daysTracked=' + s.daysTracked + ' excluded=' + s.excludedRuns);
+  ok('趋势最新分来自人类/CLI 记录', s.latest === 7.0, String(s.latest));
+  ok('无 source 的老记录也排除（不能冒充用户回来跑过）', s.series.every((x) => x.day !== day(2)), JSON.stringify(s.series.map((x) => x.day)));
+  const txt = renderStats(s);
+  ok('文案说「近 7 天」不是「近 7 次」', /近 7 天/.test(txt) && !/近 7 次/.test(txt), txt);
+  ok('文案要说明排除口径', /只统计人类\/自动化/.test(txt), txt);
+  // 没有人类记录时回落全量并明说
+  writeHistory([{ at: day(5) + 'T10:00:00Z', day: day(5), total: 9.9, p0: 0, source: 'agent' }]);
+  const s2 = stats({ days: 30 });
+  ok('无人记录时回落全量并标 basis=all', s2.seriesBasis === 'all', s2.seriesBasis);
+  ok('回落时要明说包含 agent', /包含 agent/.test(renderStats(s2)), renderStats(s2));
+}
+
 fs.rmSync(home, { recursive: true, force: true });
-console.log('metrics: 通过（' + n + ' 项断言 · 有效运行口径 / 静音不算采纳 / 误报率 / 不编数）');
+console.log('metrics: 通过（' + n + ' 项断言 · 有效运行口径 / 静音不算采纳 / 误报率 / 不编数 / 趋势来源）');

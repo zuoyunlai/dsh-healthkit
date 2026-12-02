@@ -9,6 +9,7 @@
 // 所以本文件被 import 时不会读盘、不会扫盘。
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildFacades } from './facades.mjs';
 import { resolveReportPath } from './reportpath.mjs';
 import { dshHome } from './paths.mjs';
 
@@ -31,6 +32,8 @@ const RUN_SCHEMA = {
     // 2026-11-20 审计 P3：execute 一直在返回这两个字段却没声明（严格 schema 校验会丢）。
     headline: { type: 'string' },
     topActions: { type: 'array', items: { type: 'string' } },
+    // 2026-12-02 反哺 #25：live=true 时的运行时采样摘要（空串 = 没采）。
+    runtime: { type: 'string' },
   },
   required: ['score', 'band', 'p0', 'p1', 'p2', 'findings', 'summary'],
 };
@@ -145,6 +148,9 @@ const CHECK_SCHEMA = {
     baselineScore: { type: 'number' },
     note: { type: 'string' },
     remediation: { type: 'array', items: { type: 'string' } },
+    // 2026-12-02 反哺 #2：基线门里修法必须跟「新增」对齐，否则 8 条修法 7 条不在列表里。
+    remediationFresh: { type: 'array', items: { type: 'string' } },
+    remediationExisting: { type: 'array', items: { type: 'string' } },
     items: { type: 'array', items: { type: 'string' } },
     summary: { type: 'string' },
   },
@@ -249,7 +255,9 @@ const CAPS_SCHEMA = {
     degraded: { type: 'number' },
     missing: { type: 'number' },
     unknown: { type: 'number' },
-    ok: { type: 'number' },
+    // 2026-12-02 反哺 #22：`ok` 在门面契约里是布尔（三值判断）。旧实现把它当
+    // “present 数量”的兼容字段，与门面同名冲突。数量仍在 `present` 里，不丢信息。
+    ok: { type: 'boolean' },
     rows: { type: 'array', items: { type: 'string' } },
     summary: { type: 'string' },
   },
@@ -265,6 +273,9 @@ const RETIRE_SCHEMA = {
     fp: { type: 'string' },
     reason: { type: 'string' },
     title: { type: 'string' },
+    kind: { type: 'string' },
+    siblings: { type: 'array', items: { type: 'string' } },
+    retiredNow: { type: 'array', items: { type: 'string' } },
     total: { type: 'number' },
     items: { type: 'array', items: { type: 'string' } },
     summary: { type: 'string' },
@@ -305,7 +316,7 @@ export function resolveWebServer(injected) {
   }
 }
 
-export function buildTools(deps) {
+function rawToolList(deps) {
   const d = deps || {};
   const resolveWorkspace = (typeof d.resolveWorkspace === 'function') ? d.resolveWorkspace : function () { return null; };
   const pluginConfig = (d.config && typeof d.config === 'object') ? d.config : {};
@@ -318,6 +329,9 @@ export function buildTools(deps) {
       properties: {
         scenario: { type: 'string', description: 'general|code|design|writing，缺省 general' },
         record: { type: 'boolean', description: '是否记账本与运行快照（写插件自己的数据目录，不碰被检对象），缺省 true' },
+        // 2026-12-02 反哺 #25：只有工具调用时能拿到 exec.agent，所以 live 只能在这里开。
+        live: { type: 'boolean', description: 'true = 在当前会话上采样运行时信号（工具面/固定注入 token），供 R15/R16 从 UNKNOWN 转 MEASURED；缺省 false' },
+        budgetMs: { type: 'number', description: 'live 采样里 measure() 的时间预算，缺省 800ms（超了就跳过，只留 toolHistory 与按 role 估算）' },
       },
       additionalProperties: false,
     },
@@ -335,12 +349,33 @@ export function buildTools(deps) {
           lines.push('— 先修哪几条 —');
           for (const g of v.gains) lines.push(g);
         }
+        // 2026-12-03：live=true 的采样结果必须能看见——否则 agent 开了 live 却拿不到任何反馈。
+        if (v.runtime) {
+          lines.push('');
+          lines.push('— 运行时采样（live）—');
+          lines.push(v.runtime);
+        }
         return text(lines.join('\n'));
       },
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const a = args || {};
       const { audit } = await import('./engine.mjs');
-      const r = audit({ scenario: (args && args.scenario) || 'general' });
+      // 2026-12-02 反哺 #25：live=true 时在**当前会话**上采样运行时信号。
+      // 这是唯一能拿到 Session 的时机（exec.agent.id → sessions.get → tokenMeter / toolHistory）；
+      // 采样失败只是拿不到数，不影响体检本身。
+      let runtime = null;
+      let runtimeSummary = '';
+      if (a.live === true) {
+        try {
+          const { sampleRuntime, renderRuntime, saveLast } = await import('./runtime.mjs');
+          runtime = sampleRuntime(exec, { getService: d.getService, budgetMs: a.budgetMs });
+          runtimeSummary = renderRuntime(runtime);
+          // 2026-12-03：留档——采样只能在调用现场做，不落盘就永远无法复盘「上次采到什么」。
+          try { saveLast(runtime, dshHome()); } catch (e) { /* 留档失败不影响本次结论 */ }
+        } catch (e) { runtime = { ok: false, reason: 'sample-failed: ' + msg(e) }; runtimeSummary = '运行时采样失败：' + msg(e); }
+      }
+      const r = audit({ scenario: a.scenario || 'general', runtime: runtime });
       // 记账 + 快照：写的是插件自己的数据目录，不碰被检对象；record=false 可关（审计反哺 V09）。
       if (!args || args.record !== false) {
         const hist = await import('./history.mjs');
@@ -348,7 +383,7 @@ export function buildTools(deps) {
         // 写运行快照：跨次差异归因的基线（audit_diff 用）。
         try {
           const snap = await import('./snapshot.mjs');
-          snap.writeRun(r, { home: r.facts.home, scenario: (args && args.scenario) || 'general', version: r.self.version });
+          snap.writeRun(r, { home: r.facts.home, scenario: (args && args.scenario) || 'general', version: r.self.version, source: 'agent' });
         } catch (e) { /* 快照写失败不该让体检失败 */ }
         // 写待验清单：下次宿主重启时，插件开机自动核对「上次说的该修的，修好了没、有没有搞坏别的」。
         try {
@@ -371,8 +406,15 @@ export function buildTools(deps) {
         findings: r.findings.length,
         retired: r.retired.length,
         headline: first.headline,
-        topActions: first.topActions.length,
+        // 2026-12-02 反哺 #1：这里原来写 `first.topActions.length`（number），而 RUN_SCHEMA 声明的是
+        // array of string —— 宿主按 schema 校验 output 时直接拒收，audit_run 在 agent 面每次调用都报
+        // `value.topActions must be an array`。47 组测试全绿是因为 tools-shape 只断言「声明了 schema」，
+        // 从不校验 execute() 的返回值（见 test/output-contract.mjs）。
+        topActions: first.topActions.map((f) => '[' + f.severity + '] ' + f.ruleId + ' ' + (f.title || '')),
         summary: first.lines.join('\n'),
+        // 2026-12-02 反哺 #25：live 采样的**人读摘要**（空串 = 没采）。
+        // 不把它做成对象：schema 只支持有限类型，字符串既好校验也好渲染。
+        runtime: runtimeSummary,
         gains: (() => {
           const a = r.attribution;
           const out = [];
@@ -855,6 +897,8 @@ export function buildTools(deps) {
           symptom: { type: 'string' },
           label: { type: 'string' },
           matched: { type: 'array', items: { type: 'string' } },
+          // 2026-12-02 反哺 #13：boot 探针的相关项（补丁 id 重复等只有它报得出来）。
+          probeItems: { type: 'array', items: { type: 'string' } },
           steps: { type: 'array', items: { type: 'string' } },
           summary: { type: 'string' },
         },
@@ -868,12 +912,18 @@ export function buildTools(deps) {
       const { audit } = await import('./engine.mjs');
       const tr = await import('./triage.mjs');
       const r = audit({ scenario: (args && args.scenario) || 'general' });
-      const t = tr.triage(r, { symptom: args && args.symptom });
+      // 2026-12-02 反哺 #13：把 boot 探针结果带进诊断。它是静态的、快的（不 spawn 宿主），
+      // 且「补丁 id 重复」这类真原因只有它能报出来——不传进来，triage 就只能看体检发现。
+      let probe = null;
+      try { const { bootPreflight } = await import('./recovery.mjs'); probe = bootPreflight(r.facts.home, {}); }
+      catch (e) { probe = null; }
+      const t = tr.triage(r, { symptom: args && args.symptom, probe: probe });
       return {
         known: t.known,
         symptom: t.symptom || '',
         label: t.label || '',
         matched: (t.matched || []).map((m) => '[' + m.severity + '] ' + m.ruleId + ' ' + m.title + '  ' + m.fp),
+        probeItems: probe ? ((probe.blockers || []).concat(probe.warnings || [])).map((x) => x.code + ' ' + (x.profile ? x.profile + '：' : '') + (x.detail || '')) : [],
         steps: t.steps || [],
         summary: t.summary,
       };
@@ -982,8 +1032,6 @@ export function buildTools(deps) {
         degraded: b.degraded || 0,
         missing: b.missing || 0,
         unknown: b.unknown || 0,
-        // 兼容旧字段名（不删，避免已有调用方断掉）
-        ok: b.present || 0,
         rows: mx.rows.map((x) => x.status.padEnd(9) + ' ' + x.label + (x.count ? ' ×' + x.count : '')),
         summary: cm.renderMatrix(mx),
       };
@@ -991,12 +1039,14 @@ export function buildTools(deps) {
   },
   {
     name: 'audit_retire',
-    description: '误报记档：把一条体检发现标记为「已退役」（误报），之后不再计入评分。原因必填——没有理由的记档等于永久静音一条真问题。action=restore 可撤销记档（撤后重新计分）。传 fp 或规则号；不带参数则列出候选',
+    description: '记档：把一条体检发现从计分里摘出去。两种档位——kind=false-positive（默认，判错了/误报）与 kind=accepted（我知道，但这是我的选择，以后也不改，如故意开 danger-full-access）。两者都不再计分，但语义不同：误报是「我错了」，知情接受是「我不改」。原因必填——没有理由的记档等于永久静音一条真问题。action=restore 可撤销记档（撤后重新计分）。传 fp 或规则号；不带参数则列出候选',
     parameters: {
       type: 'object',
       properties: {
         finding: { type: 'string', description: '要记档/撤销的指纹 fp（如 R14#2f1a）或规则号；省略则只列候选' },
-        reason: { type: 'string', description: '为什么这是误报（记档时必填；撤销不需要）' },
+        reason: { type: 'string', description: '为什么记档（必填）：误报写「判错了」，知情接受写「我知道但我选择保持」' },
+        kind: { type: 'string', description: 'false-positive（默认，误报）| accepted（知情接受，知道风险但不改）；两者都不计分' },
+        includeRelated: { type: 'boolean', description: 'true = 把同规则的其他发现一并记档（默认 false：只静音你点名的这一条）' },
         action: { type: 'string', description: 'retire|restore|list；缺省：给了 finding 即记档。restore=撤销记档' },
         scenario: { type: 'string', description: 'general|code|design|writing，缺省 general' },
       },
@@ -1051,11 +1101,37 @@ export function buildTools(deps) {
         return { action: 'retire', ok: false, fp: key, reason: reason, summary: '没找到「' + key + '」这条发现，无法记档。先用 audit_findings 看当前有哪些。' };
       }
       const store = eng.loadRetirements(r.facts.home);
-      store[hit.fp] = { reason: reason, at: new Date().toISOString(), title: hit.title };
+      // 2026-12-02 反哺 #12：Sonar 把 Accepted（我知道、以后再说）与 False positive（判错了）分开，
+      // 这里此前只有「误报」一种语义——用户故意开 danger-full-access 被迫写成「这是误报」，
+      // 记档理由当场就失真。kind 默认 false-positive，老调用方行为不变。
+      const kind = (a.kind === 'accepted') ? 'accepted' : 'false-positive';
+      // 2026-12-02 反哺 #16：连带退役。默认仍然「只静音你点名的这一条」（0.14.1 V03 的原则），
+      // 但用户心智是「这一类都别报了」——显式给 includeRelated 才连带，且每条各写一份记录，
+      // 撤销时仍可单条撤回。
+      const includeRelated = a.includeRelated === true;
+      const related = includeRelated
+        ? (r.allFindings || []).filter((f) => f.ruleId === hit.ruleId && f.fp !== hit.fp)
+        : [];
+      const nowIso = new Date().toISOString();
+      const written = [hit].concat(related);
+      written.forEach((f, i) => {
+        store[f.fp] = {
+          reason: i === 0 ? reason : reason + '（随 ' + hit.fp + ' 连带记档）',
+          at: nowIso, title: f.title, kind: kind,
+        };
+      });
       eng.saveRetirements(r.facts.home, store);
+      // 反哺 #16：没连带时提示同规则还有几条，避免「退役了 R21a，R21/R21d/R21e 还在报」的心智落差。
+      const siblings = (r.allFindings || []).filter((f) => f.ruleId === hit.ruleId && f.fp !== hit.fp).map((f) => f.fp);
+      const extraLine = includeRelated
+        ? (related.length ? '\n同规则连带记档 ' + related.length + ' 条：' + related.map((f) => f.fp).join('、') : '\n同规则没有其他发现可连带。')
+        : (siblings.length ? '\n同规则还有其他 ' + siblings.length + ' 条没有连带记档（' + siblings.join('、') + '）——要一起处理加 includeRelated=true，或分别传 fp。' : '');
       return {
-        action: 'retire', ok: true, fp: hit.fp, reason: reason, title: hit.title,
-        summary: '已记档：' + hit.fp + '（' + hit.title + '）\n理由：' + reason + '\n它不再计入评分，也不再出现在问题清单里。撤销：audit_retire action=restore，或 dsh-healthkit --unretire ' + hit.fp + '。',
+        action: 'retire', ok: true, fp: hit.fp, reason: reason, title: hit.title, kind: kind,
+        siblings: siblings, retiredNow: written.map((f) => f.fp),
+        summary: '已记档（' + (kind === 'accepted' ? '知情接受' : '误报') + '）：' + hit.fp + '（' + hit.title + '）\n理由：' + reason
+          + '\n它不再计入评分，也不再出现在问题清单里。撤销：audit_retire action=restore，或 dsh-healthkit --unretire ' + hit.fp + '。'
+          + extraLine,
       };
     },
   },
@@ -1099,7 +1175,8 @@ export function buildTools(deps) {
         v.fixed.forEach((x) => L.push('  ✓ ' + x.ruleId + ' ' + x.title + '  ' + x.fp));
         if (!v.fixed.length) L.push('  （无）');
         L.push('还在 ' + v.stillThere.length + ' 条：');
-        v.stillThere.forEach((x) => L.push('  · ' + x.ruleId + ' ' + x.title + '  ' + x.fp));
+        // 2026-12-02 反哺 #11：还在但明显减轻的，要说出「减轻了多少」，否则用户清了大半也没反馈。
+        v.stillThere.forEach((x) => L.push('  · ' + x.ruleId + ' ' + x.title + '  ' + x.fp + (x.note ? '  ' + x.note : '')));
         if (!v.stillThere.length) L.push('  （无）');
         L.push('被静音（**不算修好**）' + v.muted.length + ' 条：');
         v.muted.forEach((x) => L.push('  ~ ' + x.ruleId + '  ' + x.fp));
@@ -1159,7 +1236,7 @@ export function buildTools(deps) {
     execute: async (args) => {
       const a = args || {};
       const { audit } = await import('./engine.mjs');
-      const { buildGateEnvelope } = await import('./report-json.mjs');
+      const { buildGateEnvelope, renderCheckLines } = await import('./report-json.mjs');
       const r = audit({ scenario: a.scenario || 'general', fresh: a.fresh === true });
       let baseline = null;
       if (a.baseline !== 'none') {
@@ -1194,16 +1271,12 @@ export function buildTools(deps) {
       } else {
         L.push('绝对状态：PASS ' + by.PASS + ' · WARN ' + by.WARN + ' · FAIL ' + by.FAIL + '（共 ' + env.checks.length + ' 项）');
       }
-      const bad = env.checks.filter((c) => c.status !== 'PASS' && (env.mode !== 'gate' || !c.suppressed));
-      if (bad.length) {
-        L.push('');
-        bad.slice(0, 12).forEach((c) => L.push('  [' + c.status + '] ' + c.id + ' ' + c.name));
-      }
-      if (env.remediation && env.remediation.length) {
-        L.push('');
-        L.push('修法（有序）：');
-        env.remediation.slice(0, 8).forEach((s, i) => L.push('  ' + (i + 1) + '. ' + s));
-      }
+      // 2026-12-02 反哺 #2：列表与修法统一走 report-json.mjs 的 renderCheckLines——工具面与 CLI
+      // 共用同一份，避免再出现「CLI 读 c.fresh 对、工具面读 c.suppressed 错」这种两处漂移。
+      // 那里一并处理：只列新增（gate 模式）、FAIL 排前、能力域（gating:false）不进表、
+      // 修法拆「本次新增 / 存量」两段。
+      const rl = renderCheckLines(env);
+      rl.lines.forEach((x) => L.push(x));
       const out = {
         ok: env.ok,
         contract: env.contract,
@@ -1223,10 +1296,12 @@ export function buildTools(deps) {
         baselineAt: env.baselineAt || '',
         baselineScore: typeof env.baselineScore === 'number' ? env.baselineScore : 0,
         note: env.note || '',
-        items: env.checks.filter((c) => c.status !== 'PASS').map((c) => c.status + ' ' + c.id + ' ' + c.name),
+        items: rl.visible.map((c) => c.status + ' ' + c.id + ' ' + c.name),
         summary: L.join('\n'),
       };
       if (env.remediation) out.remediation = env.remediation;
+      if (Array.isArray(env.remediationFresh)) out.remediationFresh = env.remediationFresh;
+      if (Array.isArray(env.remediationExisting)) out.remediationExisting = env.remediationExisting;
       return out;
     },
   },
@@ -1296,7 +1371,7 @@ export function buildTools(deps) {
       };
 
       if (a.record !== false) {
-        snap.writeRun(r, { home: home, scenario: a.scenario || 'general', version: r.self.version });
+        snap.writeRun(r, { home: home, scenario: a.scenario || 'general', version: r.self.version, source: 'agent' });
       }
 
       const d = snap.diffRuns(prev, cur);
@@ -1374,10 +1449,30 @@ export function buildTools(deps) {
       render(_args, v) { return text(v.summary); },
     },
     execute: async (args) => {
-      const { checkpoint } = await import('./recovery.mjs');
+      const { checkpoint, bootPreflight } = await import('./recovery.mjs');
       const a = args || {};
       const keepN = Math.max(1, Math.min(100, Math.trunc(Number(a.keep) || 10)));
-      const m = checkpoint(dshHome(), { reason: a.reason || 'tool', keep: keepN });
+      // 2026-12-02 反哺 #26：快照要记「打快照那一刻的状态」，下次才能说「这次变更从 X 变成 Y」。
+      // boot 是轻量静态探针；分数走一遍体检（checkpoint 是低频动作，1s 可接受），失败就留 null。
+      let baseline = null;
+      try {
+        const boot = bootPreflight(dshHome(), {});
+        let score = null, findings = null, p0 = null;
+        try {
+          const { audit } = await import('./engine.mjs');
+          const r = audit({ scenario: 'general' });
+          score = r.score.total;
+          findings = r.findings.length;
+          p0 = r.score.p0Open;
+        } catch (e) { /* 体检失败只影响 baseline 里的分数，不该让快照失败 */ }
+        baseline = {
+          canBoot: !!boot.canBoot,
+          blockers: (boot.blockers || []).length,
+          warnings: (boot.warnings || []).length,
+          score: score, findings: findings, p0: p0,
+        };
+      } catch (e) { baseline = null; }
+      const m = checkpoint(dshHome(), { reason: a.reason || 'tool', keep: keepN, baseline: baseline });
       return {
         action: 'checkpoint',
         id: m.id,
@@ -1444,6 +1539,18 @@ export function buildTools(deps) {
   ];
 }
 
+// 2026-12-02 反哺 #21：工具面 21 → 7。原来是「一个动作一个工具」，agent 每轮要读 21 段描述，
+// 实测描述+参数 ≈ 6,900 字符常驻；更要命的是选择负担（run / findings / plan / digest / triage
+// 语义边界模糊，README 自己都写「21 个工具（查手册用，不必先读）」）。
+// 现在按用户心智分成 7 个门面，每个门面用 `mode` 表达切面；**原实现零改动**（rawToolList），
+// 门面只做分派与统一外壳 { ok, mode, summary }。契约强度靠 output-contract 按 mode 逐项校验原 schema。
+export function buildTools(deps) {
+  return buildFacades(rawToolList(deps));
+}
+// 给契约测试用：拿到 21 个原始工具（按 mode 校验各自的 output.schema）。
+export function buildRawTools(deps) {
+  return rawToolList(deps);
+}
 
 // 工具数单一真源：README/docs-drift/init 文案都从这里取
 export const TOOL_COUNT = buildTools({}).length;

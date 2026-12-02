@@ -61,8 +61,11 @@ const dd = disclosePackage(d);
 ok('子进程判为 shell', dd.capabilities.includes('shell'));
 ok('process.env 判为 env', dd.capabilities.includes('env'));
 ok('apiKey 判为 credentials', dd.capabilities.includes('credentials'));
-ok('读凭据 + 联网 → 目录那条最高频红线原文', dd.capabilityRedLines.includes('reads credentials/secrets AND has network access'), JSON.stringify(dd.capabilityRedLines));
-ok('子进程 + 联网 → 进程红线', dd.capabilityRedLines.includes('spawns processes AND has network access'));
+// 2026-12-02 反哺 #3：`apiKey = process.env.KEY` 只是词形命中，红线必须标出 heuristic，
+// 不能以肯定语气输出「它在读凭据文件」。原文前缀仍与目录对齐（消费者按前缀匹配），注解在后面。
+ok('读凭据 + 联网 → 目录那条最高频红线原文（前缀对齐）', dd.capabilityRedLines.some((s) => s.indexOf('reads credentials/secrets AND has network access') === 0), JSON.stringify(dd.capabilityRedLines));
+ok('heuristic 成员的红线必须带人工复核标注', dd.capabilityRedLines.some((s) => /reads credentials\/secrets AND has network access（静态信号/.test(s)), JSON.stringify(dd.capabilityRedLines));
+ok('子进程 + 联网 → 进程红线', dd.capabilityRedLines.some((s) => s.indexOf('spawns processes AND has network access') === 0));
 ok('postinstall → 安装期执行红线', dd.capabilityRedLines.includes('runs code at install time (postinstall)'));
 
 // ⑥ 注释里的 URL / child_process 不许算能力
@@ -78,6 +81,24 @@ mkpkg(f, { 'index.js': "fetch('http://localhost:8080/x');\nfetch('http://plain.e
 const df = disclosePackage(f);
 ok('回环明文不写成红线', !df.capabilityRedLines.some((x) => /localhost|127\.0\.0\.1/.test(x)), JSON.stringify(df.capabilityRedLines));
 ok('真主机明文才写红线', df.capabilityRedLines.some((x) => /plain\.example\.com/.test(x)), JSON.stringify(df.capabilityRedLines));
+
+// ⑦b 2026-12-02 反哺 #3：XML/SVG 命名空间 URI 不是联网。
+// 修前本机 30 个插件里 5 个因为 xmlns="http://www.w3.org/2000/svg" 被判「明文外联」。
+const ns = path.join(home, 'ns');
+mkpkg(ns, { 'index.js': "const svg = '<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg>';\n" +
+  "const html = '<html xmlns=\"http://www.w3.org/1999/xhtml\">';\n" +
+  "const xls = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';\n" });
+const dns = disclosePackage(ns);
+ok('SVG 命名空间不算 network', !dns.capabilities.includes('network'), dns.capabilities.join(','));
+ok('w3.org 命名空间不写成明文红线', !dns.capabilityRedLines.some((x) => /w3\.org/.test(x)), JSON.stringify(dns.capabilityRedLines));
+ok('openxmlformats 命名空间不写成明文红线', !dns.capabilityRedLines.some((x) => /openxmlformats/.test(x)), JSON.stringify(dns.capabilityRedLines));
+
+// ⑦c 但真的 fetch 一个 http 主机仍然要判
+const real = path.join(home, 'real');
+mkpkg(real, { 'index.js': "fetch('http://api.real-service.cn/v1/data');\n" });
+const dreal = disclosePackage(real);
+ok('真主机 fetch 仍判 network', dreal.capabilities.includes('network'), dreal.capabilities.join(','));
+ok('真主机 fetch 仍写明文红线', dreal.capabilityRedLines.some((x) => /real-service\.cn/.test(x)), JSON.stringify(dreal.capabilityRedLines));
 
 // ⑧ 自披露：钉住 SECURITY.md 的「不联网」承诺
 const self = disclosePackage(path.resolve('.'));ok('本仓自披露**不含 network**（= SECURITY.md 的不联网承诺可机检）', !self.capabilities.includes('network'), self.capabilities.join(','));

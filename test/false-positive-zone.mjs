@@ -49,4 +49,24 @@ for (const file of files) {
   }
 }
 
-console.log('false-positive-zone: 通过（' + files.length + ' 个退役 fixture）');
+// 2026-12-02 反哺 #12/#16：记档分「误报」与「知情接受」两种语义（Sonar 的 False positive vs Accepted），
+// store 里必须落 kind，面板要透出，记档时要提示同规则的其他发现。这里钉住代码形状（与 matrix 扫源码同法）。
+{
+  const toolfaceSrc = fs.readFileSync(path.join(root, 'src', 'toolface.mjs'), 'utf8');
+  assert.ok(/kind:\s*kind/.test(toolfaceSrc), 'audit_retire 要把 kind 写进 store');
+  assert.ok(/a\.kind === 'accepted'/.test(toolfaceSrc), 'audit_retire 要识别 kind=accepted');
+  assert.ok(/siblings/.test(toolfaceSrc), '记档后要提示同规则的其他发现（#16）');
+  const panelSrc = fs.readFileSync(path.join(root, 'src', 'panel.mjs'), 'utf8');
+  assert.ok(/retired\.kind/.test(panelSrc), '面板 retiredList 要透出 kind');
+  const clientSrc = fs.readFileSync(path.join(root, 'client.js'), 'utf8');
+  assert.ok(/accepted:/.test(clientSrc), '原生面板要有 accepted 的 i18n');
+  const cliSrc = fs.readFileSync(path.join(root, 'bin', 'audit.mjs'), 'utf8');
+  assert.ok(/arg\('kind'/.test(cliSrc), 'CLI --retire 也要支持 --kind');
+  // 2026-12-02 反哺 #16 完整版：连带记档必须是**显式**开关，默认仍只静音点名的那一条
+  // （0.14.1 V03：退役只该静音它自己）。
+  assert.ok(/a\.includeRelated === true/.test(toolfaceSrc), 'includeRelated 必须显式才连带');
+  assert.ok(/retiredNow/.test(toolfaceSrc), '要回报本次实际记档了哪几条');
+  assert.ok(/include-related/.test(cliSrc), 'CLI 也要有 --include-related');
+}
+
+console.log('false-positive-zone: 通过（' + files.length + ' 个退役 fixture · 记档语义 kind）');

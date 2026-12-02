@@ -65,7 +65,7 @@ export function inspect(home) {
     // 工具名与个数**单一真源**：从工具面现算，不再手写。
     // 历史上这里的手写清单与 buildTools 差过四次（14→15→16→19），每次都要人肉同步。
     out.steps.push('已就绪：重启宿主后，工具面会出现 ' + toolNamesText() + '（共 ' + TOOL_COUNT + ' 个）');
-    out.steps.push('先跑一次基线：audit_report（报告落在会话工作区）');
+    out.steps.push('先跑一次基线：audit_report mode=md（报告落在会话工作区）');
   }
   return out;
 }

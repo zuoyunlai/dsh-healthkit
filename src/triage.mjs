@@ -10,10 +10,13 @@ export const SYMPTOMS = {
   'plugin-gone': {
     label: '插件列表里还在，工具/命令却不见了',
     keywords: ['工具不见', '工具没了', '工具消失', 'tool', '命令不见', '插件没生效'],
-    checks: ['R14', 'R14b', 'R23', 'R24'],
+    // 2026-12-02 反哺 #13：补 R25——「声明的 bundle 未安装/不在依赖里」是宿主静默跳过的直接原因，
+    // 0.14.1 新增这条规则时 triage 的映射没跟上。
+    checks: ['R14', 'R14b', 'R23', 'R24', 'R25'],
     steps: [
       '看装载日志有没有 stand-in module / newly not running（R14 / R14b）',
       '确认包有没有声明 dsh.bundle（R23：缺了宿主会静默跳过）',
+      '确认声明的 bundle 真的装了、且在依赖里（R25：同理静默跳过）',
       '确认 profile 的 package.json 能被解析（R24：读不出时报告本身是残缺的）',
     ],
   },
@@ -31,7 +34,7 @@ export const SYMPTOMS = {
   'not-loaded': {
     label: '装了但没生效 / 不确定是不是停了',
     keywords: ['没生效', '没加载', '停用', 'disabled', '没启用', '装了没用'],
-    checks: ['R1', 'R1b', 'R2', 'R2b', 'R23'],
+    checks: ['R1', 'R1b', 'R2', 'R2b', 'R23', 'R25'],
     steps: [
       '先分清「你主动停用」（R1b / R2b，符合预期）和「装了没启用」（R1）',
       'R1 命中时先确认是否还需要：需要就把包加回 dsh.profile.bundles，不要直接卸载',
@@ -98,6 +101,25 @@ export function triage(result, opts) {
     ? '本次体检里命中 ' + matched.length + ' 条相关项：'
     : '本次体检里没有命中这个症状对应的规则（不等于没问题：静态检查看不到的项见下）。');
   matched.forEach(function (m) { lines.push('  - [' + m.severity + '] ' + m.ruleId + ' ' + m.title + (m.confidence === 'UNKNOWN' ? '（UNKNOWN，判不了）' : '')); });
+  // 2026-12-02 反哺 #13：boot 探针的结果此前不进 triage——「补丁 id 重复」这类真原因报得出来，
+  // 却到不了「工具不见了」这条诊断路径上。这里把它插在「下一步」之前。
+  if (o.probe) {
+    const rel = []
+      .concat((o.probe.blockers || []).map(function (x) {
+        return '✗ [' + x.code + '] ' + (x.profile ? x.profile + '：' : '') + (x.detail || '');
+      }))
+      .concat((o.probe.warnings || []).map(function (x) {
+        return '! [' + x.code + '] ' + (x.profile ? x.profile + '：' : '') + (x.detail || '');
+      }))
+      .filter(function (x) { return /patch|bundle|manifest|package-json|host-version|no-profile/.test(x); });
+    lines.push('');
+    if (rel.length) {
+      lines.push('预启动探针（静态判断「还能不能被加载」，不 spawn 宿主）也报出 ' + rel.length + ' 条与加载相关的项：');
+      rel.forEach(function (x) { lines.push('  ' + x); });
+    } else {
+      lines.push('预启动探针没有报出与加载相关的问题（它判不了运行时抛错，见探针末尾的「判不了」清单）。');
+    }
+  }
   lines.push('下一步：');
   s.steps.forEach(function (x) { lines.push('  · ' + x); });
   return { schema: TRIAGE_SCHEMA, symptom: id, label: s.label, known: true, matched: matched, steps: s.steps, summary: lines.join('\n') };

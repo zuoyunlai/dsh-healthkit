@@ -42,4 +42,21 @@ for (const id of Object.keys(SYMPTOMS)) {
   assert.ok(s.checks.every((x) => /^R\d/.test(x)), id + ' 的 checks 必须是规则号');
 }
 
-console.log('triage: 通过（症状识别 / 命中过滤 / 未命中不等于没问题 / 未知症状不猜）');
+// 2026-12-02 反哺 #13：plugin-gone / not-loaded 必须覆盖 R25（声明 bundle 未安装 → 宿主静默跳过）；
+// boot 探针的结果要能进诊断（补丁 id 重复这类原因只有探针报得出来）。
+{
+  assert.ok(SYMPTOMS['plugin-gone'].checks.indexOf('R25') !== -1, 'plugin-gone 要覆盖 R25');
+  assert.ok(SYMPTOMS['not-loaded'].checks.indexOf('R25') !== -1, 'not-loaded 要覆盖 R25');
+  const probe = {
+    canBoot: true,
+    blockers: [],
+    warnings: [{ code: 'patch-duplicate-id', profile: 'desktop', detail: '补丁 id 重复：windows-mcp-bridge' }],
+  };
+  const withProbe = triage(result, { symptom: 'plugin-gone', probe: probe });
+  assert.match(withProbe.summary, /预启动探针/, '有探针结果时要出「预启动探针」段');
+  assert.match(withProbe.summary, /patch-duplicate-id/, '探针的补丁重复项要出现在诊断里');
+  const noProbe = triage(result, { symptom: 'plugin-gone' });
+  assert.doesNotMatch(noProbe.summary, /预启动探针/, '不传 probe 时不该凭空出现探针段');
+}
+
+console.log('triage: 通过（症状识别 / 命中过滤 / 未命中不等于没问题 / 未知症状不猜 / 探针接入）');

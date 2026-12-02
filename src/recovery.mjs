@@ -98,6 +98,17 @@ export function checkpoint(home0, opts) {
     reason: String(o.reason || 'manual').slice(0, 80),
     profiles: profileDirs(home).length,
     files,
+    // 2026-12-02 反哺 #26（守门人第 2 步）：记下「打快照那一刻的状态基线」，
+    // 下次 boot/verify 就能回答「这次变更把它从 X 变成了 Y」，而不是只比体检分数。
+    // baseline 由调用方传入（那里能跑 audit）；这里只负责存，不负责算。
+    baseline: (o.baseline && typeof o.baseline === 'object') ? {
+      canBoot: o.baseline.canBoot === true,
+      blockers: Number(o.baseline.blockers) || 0,
+      warnings: Number(o.baseline.warnings) || 0,
+      score: typeof o.baseline.score === 'number' ? o.baseline.score : null,
+      findings: typeof o.baseline.findings === 'number' ? o.baseline.findings : null,
+      p0: typeof o.baseline.p0 === 'number' ? o.baseline.p0 : null,
+    } : null,
   };
   writeAtomic(path.join(dir, 'manifest.json'), Buffer.from(JSON.stringify(manifest, null, 2), 'utf8'));
   prune(home, o.keep);
@@ -115,7 +126,9 @@ export function listCheckpoints(home0) {
     let m = null;
     try { m = JSON.parse(fs.readFileSync(path.join(base, id, 'manifest.json'), 'utf8')); } catch (e) { m = null; }
     if (!m) continue;
-    out.push({ id: m.id || id, at: m.at, reason: m.reason, files: (m.files || []).length, profiles: m.profiles || 0 });
+    out.push({ id: m.id || id, at: m.at, reason: m.reason, files: (m.files || []).length, profiles: m.profiles || 0,
+      // 2026-12-02 反哺 #26：快照里记的状态基线（canBoot / 分数 / P0），面板的「当时 → 现在」用它。
+      baseline: m.baseline || null });
   }
   return out;
 }
@@ -159,8 +172,13 @@ export function bootPreflight(home0, opts) {
   const names = profileDirs(home);
 
   if (!names.length) {
+    // 2026-12-02 反哺 #18（output-contract 测试顺带抓到）：这条早返回原来缺 unknown/compat，
+    // renderBoot 读 b.unknown.join 直接抛——全新安装（profiles 为空）调 audit_boot 必炸，
+    // 而那正是「起不来」最需要探针的时刻。
     return { schema: BOOT_SCHEMA, at: new Date().toISOString(), ok: false, canBoot: false, profiles,
-      blockers: [{ code: 'no-profile', detail: '在 ' + home + '/profiles 下没找到任何 profile' }], warnings };
+      blockers: [{ code: 'no-profile', detail: '在 ' + home + '/profiles 下没找到任何 profile' }], warnings,
+      compat: null,
+      unknown: ['宿主版本兼容性', '插件运行时抛错', '端口占用'] };
   }
 
   for (const name of names) {
@@ -308,7 +326,7 @@ export function renderBoot(b) {
   }
   for (const x of b.blockers) L.push('  ✗ [' + x.code + '] ' + (x.profile ? x.profile + '：' : '') + x.detail);
   for (const x of b.warnings) L.push('  ! [' + x.code + '] ' + (x.profile ? x.profile + '：' : '') + x.detail);
-  L.push('  静态探针判不了：' + b.unknown.join('、'));
+  L.push('  静态探针判不了：' + (Array.isArray(b.unknown) ? b.unknown.join('、') : '（无）'));
   return L.join('\n');
 }
 

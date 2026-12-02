@@ -73,7 +73,7 @@ var USAGE = [
   '  dsh-healthkit --dump-facts <路径> 导出采集到的原始事实',
   '',
   '误报记档：',
-  '  dsh-healthkit --retire <指纹或规则号> --reason "原因"   （原因必填）',
+  '  dsh-healthkit --retire <指纹或规则号> --reason "原因" [--kind accepted] [--include-related]   （原因必填；默认按「误报」记档且只记这一条）',
   '  dsh-healthkit --unretire <指纹或规则号>              撤销记档（重新计分）',
   '  dsh-healthkit --list-retired',
   '',
@@ -182,10 +182,23 @@ if (has('retire')) {
     var snap4 = audit({ scenario: arg('scenario', 'general'), skipRetire: true });
     var hit4 = (snap4.allFindings || []).find(function (f) { return f.fp === retireKey || f.ruleId === retireKey; });
     if (!hit4) { console.error('no finding matches: ' + retireKey); process.exit(2); }
+    // 2026-12-02 反哺 #12：--kind accepted 记「知情接受」，默认 false-positive 保持老行为。
+    var retireKind = arg('kind', 'false-positive');
+    if (retireKind !== 'accepted' && retireKind !== 'false-positive') {
+      console.error('--kind 只能是 accepted 或 false-positive'); process.exit(2);
+    }
     var store4 = eng2.loadRetirements(snap4.facts.home);
-    store4[hit4.fp] = { reason: retireReason, at: new Date().toISOString(), title: hit4.title };
+    // 2026-12-02 反哺 #16：--include-related 才连带同规则的其他发现（默认只记这一条）。
+    var related4 = has('include-related') ? (snap4.allFindings || []).filter(function (f) { return f.ruleId === hit4.ruleId && f.fp !== hit4.fp; }) : [];
+    var now4 = new Date().toISOString();
+    [hit4].concat(related4).forEach(function (f, i) {
+      store4[f.fp] = { reason: i === 0 ? retireReason : retireReason + '（随 ' + hit4.fp + ' 连带记档）', at: now4, title: f.title, kind: retireKind };
+    });
     eng2.saveRetirements(snap4.facts.home, store4);
-    console.log('retired: ' + hit4.fp + '  (' + hit4.title + ')');
+    var sib4 = (snap4.allFindings || []).filter(function (f) { return f.ruleId === hit4.ruleId && f.fp !== hit4.fp; }).map(function (f) { return f.fp; });
+    console.log('retired(' + retireKind + '): ' + hit4.fp + '  (' + hit4.title + ')');
+    if (related4.length) console.log('连带记档 ' + related4.length + ' 条：' + related4.map(function (f) { return f.fp; }).join(', '));
+    else if (sib4.length) console.log('同规则还有 ' + sib4.length + ' 条未记档：' + sib4.join(', ') + '（要一起处理加 --include-related）');
     process.exit(0);
   } catch (e) { console.error('retire failed: ' + e.message); process.exit(1); }
 }
@@ -293,22 +306,13 @@ if (has('check')) {
         console.log('相对基线（' + String(env.baselineAt || '-').replace('T', ' ').slice(0, 19) + ' · ' + env.baselineScore + ' 分）：'
           + '新增 FAIL ' + env.newFail + ' · 新增 WARN ' + env.newWarn + ' · 存量不计 ' + env.suppressed);
         console.log(env.note);
-        // 只看「新增」的那几条：存量问题在 gate 模式下不阻塞，列表意义不大。
-        // 只列「新增且参与门禁」的：能力域是结构事实，标了 gating:false。
-        var fresh = env.checks.filter(function (c) { return c.fresh === true && c.gating !== false && c.status !== 'PASS'; });
-        var shown = fresh.length ? fresh : [];
-        shown.forEach(function (c) { console.log('  [' + c.status + '][新增] ' + c.id + ' ' + c.name); });
       } else {
         console.log('PASS ' + byStatus.PASS + ' / WARN ' + byStatus.WARN + ' / FAIL ' + byStatus.FAIL + '（共 ' + env.checks.length + ' 项）');
-        env.checks.filter(function (c) { return c.status !== 'PASS'; }).forEach(function (c) {
-          console.log('  [' + c.status + '] ' + c.id + ' ' + c.name);
-        });
       }
-      if (env.remediation && env.remediation.length) {
-        console.log('');
-        console.log('修法（有序）：');
-        env.remediation.slice(0, 8).forEach(function (t, i) { console.log('  ' + (i + 1) + '. ' + t); });
-      }
+      // 2026-12-02 反哺 #2：列表与修法统一走 renderCheckLines（与 audit_check 工具面同一份实现）：
+      // 只列新增、FAIL 排前、能力域不进表、修法拆「本次新增 / 存量」。
+      var rl = chkMod.renderCheckLines(env);
+      rl.lines.forEach(function (t) { console.log(t); });
     }
     process.exit(env.exitCode);
   } catch (e) { console.error('check failed: ' + e.message); process.exit(1); }
@@ -555,7 +559,7 @@ try {
   // 写运行快照：跨次差异归因的基线
   try {
     var snapMod = await import('../src/snapshot.mjs');
-    snapMod.writeRun(result, { home: home(), scenario: scenario, version: 'cli' });
+    snapMod.writeRun(result, { home: home(), scenario: scenario, version: 'cli', source: 'cli' });
   } catch (e) { /* 快照写失败不该让体检失败 */ }
   // 待验清单也要写：只跑 CLI 的人此前永远不会触发跨重启验回（清单恒空 ⇒ audit_verify 空转）。
   try {

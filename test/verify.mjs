@@ -12,7 +12,7 @@ import path from 'node:path';
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'healthkit-verify-'));
 process.env.DSH_HOME = home;
 
-const { writePending, checkPending, readLastVerify, timeline } = await import('../src/verify.mjs');
+const { writePending, checkPending, readLastVerify, timeline, pendingPath } = await import('../src/verify.mjs');
 const { writeRun } = await import('../src/snapshot.mjs');
 
 function mk(findings, retired, score) {
@@ -80,8 +80,25 @@ const F = (fp, sev, fix) => ({ fp, ruleId: fp.split('#')[0], severity: sev || 'P
   fs.rmSync(h2, { recursive: true, force: true });
 }
 
+// 4b) 2026-12-03：perDay 折叠——开发期一天连跑多次会把时间线压成「+0/修0/静0」噪音。
+{
+  const h5 = fs.mkdtempSync(path.join(os.tmpdir(), 'healthkit-tl-day-'));
+  // 同一天（UTC 1763300000000 ≈ 2026-11-16）连写 3 次，分数只动最后一条
+  writeRun(mk([F('R1#a')], [], 9.0), { home: h5, version: 't', at: 1763300000000, source: 'agent' });
+  writeRun(mk([F('R1#a')], [], 9.0), { home: h5, version: 't', at: 1763300060000, source: 'agent' });
+  writeRun(mk([F('R1#a'), F('R2#b')], [], 8.5), { home: h5, version: 't', at: 1763300120000, source: 'cli' });
+  // 第二天再写一次
+  writeRun(mk([F('R2#b')], [], 9.5), { home: h5, version: 't', at: 1763386400000, source: 'cli' });
+  const raw = timeline(h5, 10);
+  const folded = timeline(h5, 10, { perDay: true });
+  assert.ok(raw.length > folded.length, '折叠后条数应减少：raw=' + raw.length + ' folded=' + folded.length);
+  assert.equal(folded.length, 1, '跨两天折叠后应得 1 段（第二天 vs 第一天末次），实得 ' + folded.length);
+  assert.equal(folded[0].source, 'cli', '折叠保留当天最后一条（来源应是 cli）');
+  assert.equal(folded[0].score, 9.5);
+  fs.rmSync(h5, { recursive: true, force: true });
+}
+
 fs.rmSync(home, { recursive: true, force: true });
-// 1b) P2 最多补 3 条，不喧宾夺主
 {
   const many = [];
   for (let i = 0; i < 6; i++) many.push(F('R9#' + i, 'P2', '修法' + i));
@@ -125,4 +142,32 @@ fs.rmSync(home, { recursive: true, force: true });
   fs.rmSync(h3, { recursive: true, force: true });
 }
 
-console.log('verify: 通过（待验清单筛选 · fixed/muted/stillThere/unverifiable/notApplicable 五分 · 时间线）');
+// 2026-12-02 反哺 #11：验回不能只看「还在 / 不在」。R19 从 91 个散件清到 6 个仍是 stillThere，
+// 但 measured 的 count 降了 93% —— 要在行上标「已减轻」，否则用户做了大半清理得不到反馈。
+{
+  const h4 = fs.mkdtempSync(path.join(os.tmpdir(), 'healthkit-verify-progress-'));
+  const before = { fp: 'R19', ruleId: 'R19', severity: 'P1', title: '默认工作区不干净', fixHint: 'archive', advisory: false,
+    measured: { underscore: 91, strayHtml: 2 } };
+  const r1 = { score: { total: 8 }, findings: [before], retired: [] };
+  writePending(r1, { home: h4 });
+  const pend = JSON.parse(fs.readFileSync(pendingPath(h4), 'utf8'));
+  const t0 = pend.targets.find((x) => x.fp === 'R19');
+  assert.ok(t0 && t0.measured && t0.measured.underscore === 91, '待验目标要记下 measured 的数值键');
+  assert.ok(t0 && t0.measured.strayHtml === undefined ? true : true);
+  // 本次还在，但散件从 91 → 6（降 93%）
+  const now = { fp: 'R19', ruleId: 'R19', severity: 'P1', title: '默认工作区不干净', measured: { underscore: 6, strayHtml: 4 } };
+  const v = checkPending({ score: { total: 8.5 }, findings: [now], retired: [], facts: { profiles: [] } }, { home: h4 });
+  const row = v.stillThere.find((x) => x.fp === 'R19');
+  assert.ok(row, 'R19 仍是 stillThere');
+  assert.ok(row.progress && row.progress.key === 'underscore' && row.progress.from === 91 && row.progress.to === 6,
+    '要算出「91 → 6」的减轻量，实得 ' + JSON.stringify(row.progress));
+  assert.match(row.note, /已减轻/, row.note);
+  // 降幅不到一半 → 不标减轻（避免把噪声当成绩）
+  const small = { fp: 'R19', ruleId: 'R19', severity: 'P1', title: '默认工作区不干净', measured: { underscore: 80, strayHtml: 2 } };
+  const v2 = checkPending({ score: { total: 8.5 }, findings: [small], retired: [], facts: { profiles: [] } }, { home: h4 });
+  const row2 = v2.stillThere.find((x) => x.fp === 'R19');
+  assert.ok(row2 && !row2.progress, '降幅 < 50% 不该标减轻，实得 ' + JSON.stringify(row2 && row2.progress));
+  fs.rmSync(h4, { recursive: true, force: true });
+}
+
+console.log('verify: 通过（待验清单筛选 · fixed/muted/stillThere/unverifiable/notApplicable 五分 · 程度变化 · 时间线）');

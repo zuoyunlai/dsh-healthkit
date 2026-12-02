@@ -70,7 +70,7 @@ export function productMetrics(home, opts) {
       note: denom ? null : '上次验回没有可比的目标（没有 fixed/stillThere）',
     };
   } else {
-    out.adoption = { rate: null, fixed: 0, stillThere: 0, muted: 0, at: null, note: '还没有验回记录（要重启宿主或跑 audit_verify）' };
+    out.adoption = { rate: null, fixed: 0, stillThere: 0, muted: 0, at: null, note: '还没有验回记录（要重启宿主或跑 audit_snapshot mode=verify）' };
   }
 
   // ④ 误报率

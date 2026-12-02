@@ -95,7 +95,13 @@ export function apply(ctx, config) {
     try {
       toolCtx.effect(() => {
         const disposers = [];
-        for (const t of buildTools({ resolveWorkspace: state.resolveWorkspace, config })) {
+        for (const t of buildTools({
+          resolveWorkspace: state.resolveWorkspace,
+          config,
+          // 2026-12-02 反哺 #25：运行时采样要 services（sessions / tokenMeter）。
+          // 走 ctx.get（可选服务），拿不到就返回 null——不在 apply 顶层裸读属性。
+          getService: function (name) { try { return ctx.get(name); } catch (e) { return null; } },
+        })) {
           try { disposers.push(tools.register(t)); registered.push(t.name); }
           catch (e) { failures.push(t.name + ': ' + msg(e)); }
         }

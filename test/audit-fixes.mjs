@@ -100,7 +100,7 @@ const facts = (profiles, patchEntries) => ({
   const byName = {};
   for (const x of buildTools({})) byName[x.name] = x;
   await assert.rejects(
-    () => byName.audit_report.execute({ out: path.join(home, 'profiles', 'p1', 'package.json'), format: 'json' }),
+    () => byName.audit_report.execute({ mode: 'md', out: path.join(home, 'profiles', 'p1', 'package.json'), format: 'json' }),
     /拒绝写入 DSH_HOME/,
     'DSH_HOME 内的落点必须被拒',
   );

@@ -45,6 +45,18 @@ function writeJson(p, obj) {
 // 2026-11-17 产品审计 P2：原来只记 P0/P1，于是健康机器（P0/P1 归零）的待验清单恒为空，
 // `audit_verify` 这张真正的护城河**在健康机器上永远没有对象可验**——而绝大多数机器是健康的。
 // 现在补上「最多 3 条带修法的 P2」：低风险、可执行，正好是健康机器上唯一该动的东西。
+// 2026-12-02 反哺 #11：只取 measured 里的数值键当「程度」的锚（count / mb / coveragePct / served…），
+// 下次验回拿来比，降幅 ≥50% 就说「已减轻」。字符串/数组键（files、packages、profile）不参与。
+function numericOf(measured) {
+  if (!measured || typeof measured !== 'object') return null;
+  const out = {};
+  let n = 0;
+  for (const k of Object.keys(measured)) {
+    if (typeof measured[k] === 'number' && Number.isFinite(measured[k])) { out[k] = measured[k]; n += 1; }
+  }
+  return n ? out : null;
+}
+
 export function writePending(result, opts) {
   const o = opts || {};
   try {
@@ -60,7 +72,9 @@ export function writePending(result, opts) {
         // 2026-11-20 反哺 P3：验回要能区分「修好了」与「已经查不到了」，
         // 所以待验目标必须带上「在哪个 profile」「证据指向哪」。
         profile: (f.measured && f.measured.profile) || null,
-        evidence: (f.evidence && f.evidence[0]) || null }));
+        evidence: (f.evidence && f.evidence[0]) || null,
+        // 2026-12-02 反哺 #11：带上 measured 里的数值键，下次验回才能说「已减轻 91→6」。
+        measured: numericOf(f.measured) }));
     const rec = {
       at: new Date().toISOString(),
       score: result.score ? result.score.total : null,
@@ -118,6 +132,21 @@ export function evaluatePending(result, opts) {
   const liveProfiles = new Set(((result.facts && result.facts.profiles) || []).map((p) => p.name));
   const unverifiable = [];
   const notApplicable = [];
+  // 2026-12-02 反哺 #11：验回原来只判「还在 / 不在」，不看程度——R19 从 91 个散件清到 6 个
+  // 仍判「还在」，用户做了大半清理得不到任何正反馈。这里对 stillThere 附一个 progress：
+  // 同一个 measured 数值键降幅 ≥50% 就算「已减轻」（不新增第六态，不破坏既有消费者）。
+  const progressOf = (before, now) => {
+    if (!before || !now) return null;
+    let best = null;
+    for (const k of Object.keys(before)) {
+      const from = before[k], to = now[k];
+      if (typeof from !== 'number' || typeof to !== 'number') continue;
+      if (from <= 0 || to >= from) continue;
+      const drop = (from - to) / from;
+      if (drop >= 0.5 && (!best || drop > best.drop)) best = { key: k, from: from, to: to, drop: Math.round(drop * 100) };
+    }
+    return best ? { key: best.key, from: best.from, to: best.to, dropPct: best.drop } : null;
+  };
   for (const t of pending.targets) {
     let status;
     if (cur[t.fp]) status = 'stillThere';
@@ -128,6 +157,10 @@ export function evaluatePending(result, opts) {
     else if (t.evidence && !fs.existsSync(t.evidence)) status = 'notApplicable';
     else status = 'fixed';
     const row = { fp: t.fp, ruleId: t.ruleId, severity: t.severity, title: t.title, status: status };
+    if (status === 'stillThere' && t.measured && cur[t.fp]) {
+      const p = progressOf(t.measured, cur[t.fp].measured);
+      if (p) { row.progress = p; row.note = '已减轻（' + p.key + ' ' + p.from + ' → ' + p.to + '，-' + p.dropPct + '%）'; }
+    }
     checked.push(row);
     if (status === 'fixed') fixed.push(row);
     else if (status === 'muted') muted.push(row);
@@ -187,9 +220,24 @@ export function readLastVerify(home) {
 }
 
 // 时间线：把最近 N 次快照串成一条线，每点标出「这次相对上次变了什么」。
-export function timeline(home, limit) {
+// 2026-12-03：opts.perDay 同一天只保留最后一条——开发期一个下午连跑几十次会把时间线
+// 压成一片「+0 / 修 0 / 静 0」。与 history.daily 同一口径（按天折叠），比按 source 过滤更有效
+// （真实使用里 agent 触发的体检也算数，不该一律排除）。
+// opts.humanOnly 仍然保留：只留 human/cli/automation 触发的快照；一条都没有时回落全量。
+export function timeline(home, limit, opts) {
+  const o = opts || {};
   const n = Math.max(2, Math.min(30, Number(limit) || 12));
-  const runs = listRuns(home).slice(-n);
+  let runs = listRuns(home);
+  if (o.humanOnly) {
+    const keep = runs.filter(function (r) { const s = r.source || 'legacy'; return s === 'human' || s === 'cli' || s === 'automation'; });
+    if (keep.length) runs = keep;
+  }
+  if (o.perDay) {
+    const byDay = new Map();
+    runs.forEach(function (r) { byDay.set(String(r.at || '').slice(0, 10), r); });
+    runs = Array.from(byDay.values());
+  }
+  runs = runs.slice(-n);
   const out = [];
   for (let i = 1; i < runs.length; i++) {
     // C4：目录布局只有一个真源（snapshot.runsDir），别再手写 '..' 穿越。
@@ -199,6 +247,7 @@ export function timeline(home, limit) {
     const d = diffRuns(prev, cur);
     out.push({
       at: cur.at,
+      source: cur.source || 'legacy',
       score: cur.score,
       delta: typeof d.delta === 'number' ? d.delta : null,
       added: d.added.length,
