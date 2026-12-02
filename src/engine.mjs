@@ -23,7 +23,7 @@ import { needsActionLine } from './digest.mjs';
 import { latestRun, diffRuns } from './snapshot.mjs';
 // 2026-12-03：上次 live 采样（runtime-last.json）可以作为「没有传 opts.runtime 时」的兜底，
 // 否则 findings / plan / digest 这些分支永远读不到实测数，R16 会一直是「未量化」。
-import { readLast as readRuntimeLast } from './runtime.mjs';
+import { readLast as readRuntimeLast, loadOfficialTools, classifyTools } from './runtime.mjs';
 
 // 只在「最近一次采样还新鲜」时用它——过期数据比没有数据更糟（会让人以为现在是这个数）。
 const RUNTIME_STALE_MINUTES = 30;
@@ -35,6 +35,17 @@ function staleRuntime(home) {
     if (!Number.isFinite(t)) return null;
     const ageMin = (Date.now() - t) / 60000;
     if (ageMin < 0 || ageMin > RUNTIME_STALE_MINUTES) return null;
+    // 2026-12-03：旧的 runtime-last.json 没有工具数拆分（官方 / 第三方）。读回时补算一次，
+    // 让老采样文件也能回答「189 里官方占多少」——不必等下一次 live。
+    if (typeof rt.thirdPartyToolCount !== 'number' && Array.isArray(rt.toolNames)) {
+      const list = loadOfficialTools();
+      if (list) {
+        const cls = classifyTools(rt.toolNames, list);
+        rt.officialToolCount = cls.officialCount;
+        rt.thirdPartyToolCount = cls.thirdPartyCount;
+        rt.toolsClassified = cls.classified;
+      }
+    }
     return Object.assign({}, rt, { stale: true, ageMinutes: Math.round(ageMin) });
   } catch (e) { return null; }
 }

@@ -253,10 +253,15 @@ export function runRules(facts, allowlist) {
     var maxBundles = 0;
     facts.profiles.forEach(function (p) { maxBundles = Math.max(maxBundles, p.bundles.length); });
     if (facts.logs.servedPlugins > maxBundles) out.push(F({ ruleId: 'R15', dimension: 'plugins', severity: 'INFO',
+      // 2026-12-03：工具数要拆成「官方基线 / 第三方」——只报总数会让用户以为「插件太多」，
+      // 而官方预装本来就占三成。清单在 config/official-tools.json（宿主升级后可能要补）。
       title: '客户端服务插件数 ' + facts.logs.servedPlugins + ' > 最大 bundles ' + maxBundles +
-        (rt && typeof rt.toolCount === 'number' ? '；本会话实际装载工具 ' + rt.toolCount + ' 个（实测）' : ''),
+        (rt && typeof rt.thirdPartyToolCount === 'number'
+          ? '；本会话第三方工具 ' + rt.thirdPartyToolCount + ' 个（官方基线 ' + rt.officialToolCount + ' 个）'
+          : (rt && typeof rt.toolCount === 'number' ? '；本会话实际装载工具 ' + rt.toolCount + ' 个（实测）' : '')),
       measured: Object.assign({ served: facts.logs.servedPlugins, bundles: maxBundles },
-        rt && typeof rt.toolCount === 'number' ? { loadedTools: rt.toolCount } : {}),
+        rt && typeof rt.toolCount === 'number' ? { loadedTools: rt.toolCount } : {},
+        rt && typeof rt.thirdPartyToolCount === 'number' ? { officialTools: rt.officialToolCount, thirdPartyTools: rt.thirdPartyToolCount } : {}),
       confidence: rt && typeof rt.toolCount === 'number' ? 'MEASURED' : 'MEDIUM' }));
   }
 

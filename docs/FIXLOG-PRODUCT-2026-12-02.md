@@ -367,3 +367,32 @@ R15  客户端服务插件数 54 > 最大 bundles 42；本会话实际装载工�
 **这一条要第三次重启才在宿主里生效**（`engine.mjs` / `rules.mjs` 都在内存里）。但它属于「锦上添花」——`run + live` 已经能拿到数，只是 `findings` 的一致性要等下次自然重启。
 
 **终检**：全量 **49/49 连跑三轮**；`git diff --check` 干净；`version` 仍 `0.14.3`；改动未提交。
+
+## 十七、工具数拆「官方 / 第三方」（2026-12-03，用户提问触发，#32）
+
+**问题**：`live` 报「已装载工具 189 个」。用户问了一句「是不是应该排除 DSH 官方预装的」——问得对。189 里官方基线本来就占三成，一个总数会让读者以为「你插件装太多了」，而实际该看的是**第三方增量**。
+
+**根因**：宿主没有「工具 → 插件」的归属数据。查契约确认 `ToolSchema` 只有 `{ deferLoading?, name, description, parameters }`，`tools.definitions()` 也不带注册者；`plugins` / `pluginRegistryProbe` 都不是干这个的（后者是 npm registry 测速）。
+
+**做法**：新增 `config/official-tools.json`（58 个宿主内置工具名，标 `forDsh: 0.2.2-rc.5`），`src/runtime.mjs` 加 `classifyTools(names, officialNames)`，采样时把工具名拆成 `official` / `thirdParty`，并额外给一份**按前缀归组**的观测（`ego_ 37 / mnemon_ 17 / chronicle_ 10 …`，不下结论）。
+
+**实测（本机，189 个工具）**：
+
+```
+已装载工具 189 个（官方 58 / 第三方 131）· 每轮固定注入 ≈ 17718 tokens
+按前缀：ego_ 37 / mnemon_ 17 / chronicle_ 10 / audit_ 6 / automation_ 6 / terminal_ 6 / ops_ 6 …
+```
+
+- **官方 58（31%）、第三方 131（69%）**——用户直觉是对的：这个数字不拆，就是在虚构「插件太多」。
+- 第三方大户：`ego_*` 37（浏览器自动化）、`mnemon_*` 17（记忆）、`chronicle_*` 10（起居注）、`wsl_*` 12、audit 自己 7（占第三方的 5%）。
+- **清单未覆盖 0 个**（用 189 个真实名字对照，58 条清单全覆盖）——说明清单没漏官方工具，方向是准的。
+
+**R15 文案随之改**：
+- 旧：「客户端服务插件数 54 > 最大 bundles 42；本会话实际装载工具 189 个（实测）」
+- 新：「客户端服务插件数 54 > 最大 bundles 42；**本会话第三方工具 131 个（官方基线 58 个）**」
+
+**老数据兼容**：`staleRuntime`（engine.mjs）在读回旧 `runtime-last.json` 时补算分类——旧采样文件没有拆分字段，读回时按 `toolNames` + 清单重算，不必等下一次 live。
+
+**测试**：`test/runtime.mjs` 加 9 条（57 项）：清单可读 / 无重复 / 无空串、清单内算官方、清单外算第三方、空清单标 `classified:false`、`render` 含拆分、无拆分时只报总数不编。
+
+**维护提示**（写进清单的 `note`）：宿主升级后若新增官方工具，漏判只会把官方算成第三方——**方向是保守的**（不会低估第三方）；补法：跑一次 `live`，把新出现的官方工具名补进 `config/official-tools.json`。

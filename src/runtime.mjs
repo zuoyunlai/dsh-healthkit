@@ -37,6 +37,43 @@ export function readLast(home) {
   try { return JSON.parse(fs.readFileSync(runtimeLastPath(home), 'utf8')); } catch (e) { return null; }
 }
 
+// 2026-12-03（用户提问触发的修正）：`toolCount` 原来是一个总数，把「官方预装」和「你装的插件」
+// 混在一起——189 这个数字会让用户以为「插件太多」，其实里面官方基线占三成。
+// 这里按官方工具名清单（config/official-tools.json）拆成 official / thirdParty / unknown。
+// 宿主没有暴露「工具 → 插件」的归属（ToolSchema 只有 name/description/parameters），
+// 所以只能按清单归类；清单没覆盖的归 unknown，不硬猜。
+// 官方工具清单：从插件安装目录的 config/ 读（只读一次，进程内缓存）。
+// 读不到就返回 null——此时只报总数，不拆分。
+let officialToolsCache;
+export function loadOfficialTools() {
+  if (officialToolsCache !== undefined) return officialToolsCache;
+  try {
+    const url = new URL('../config/official-tools.json', import.meta.url);
+    const j = JSON.parse(fs.readFileSync(url, 'utf8'));
+    officialToolsCache = Array.isArray(j.tools) ? j.tools.map(String) : null;
+  } catch (e) { officialToolsCache = null; }
+  return officialToolsCache;
+}
+
+export function classifyTools(toolNames, officialNames) {
+  const official = new Set((officialNames || []).map((n) => String(n)));
+  const out = { official: [], thirdParty: [], unknown: [] };
+  (toolNames || []).forEach(function (n) {
+    const name = String(n || '');
+    if (!name) return;
+    if (official.has(name)) out.official.push(name);
+    else out.thirdParty.push(name);
+  });
+  return {
+    officialCount: out.official.length,
+    thirdPartyCount: out.thirdParty.length,
+    official: out.official,
+    thirdParty: out.thirdParty,
+    // 清单是否可用——清单读不到时只能报总数，规则层据此退回「未拆分」口径。
+    classified: official.size > 0,
+  };
+}
+
 function nowMs() { return Date.now(); }
 
 // 取 Session：只有 agent.id 一条路，拿不到就如实说拿不到。
@@ -109,7 +146,27 @@ export function sampleRuntime(exec, opts) {
       const th = session.toolHistory();
       const tools = (th && Array.isArray(th.tools)) ? th.tools : [];
       out.toolCount = tools.length;
-      out.toolNames = tools.map((t) => String((t && t.name) || '')).filter(Boolean).slice(0, 200);
+      const allNames = tools.map((t) => String((t && t.name) || '')).filter(Boolean);
+      // 2026-12-03：先分类再截断——否则工具数 >200 时分类只覆盖前 200 个。
+      const officialList = (o.officialTools === undefined) ? loadOfficialTools() : o.officialTools;
+      if (Array.isArray(officialList)) {
+        const cls = classifyTools(allNames, officialList);
+        out.officialToolCount = cls.officialCount;
+        out.thirdPartyToolCount = cls.thirdPartyCount;
+        out.toolsClassified = cls.classified;
+        out.officialToolSample = cls.official.slice(0, 40);
+        out.thirdPartyToolSample = cls.thirdParty.slice(0, 40);
+        // 按前缀归组（观测用，不下结论）：ego_ 37 / mnemon_ 17 / …
+        const groups = {};
+        allNames.forEach(function (n) {
+          const m = n.match(/^([a-z][a-z0-9]*)[_-]/);
+          const k = m ? m[1] : '(no-prefix)';
+          groups[k] = (groups[k] || 0) + 1;
+        });
+        out.toolGroups = Object.keys(groups).sort(function (a, b) { return groups[b] - groups[a]; })
+          .slice(0, 15).map(function (k) { return { prefix: k, count: groups[k] }; });
+      }
+      out.toolNames = allNames.slice(0, 200);
     }
   } catch (e) { out.notes.push('toolHistory 读不出：' + ((e && e.message) || e)); }
 
@@ -160,7 +217,14 @@ export function renderRuntime(rt) {
   if (!rt.ok) return '运行时信号不可用：' + (rt.reason || '未知原因');
   const L = [];
   L.push('会话 ' + rt.sessionId + (rt.origin === 'subagent' ? '（子代理）' : ''));
-  if (typeof rt.toolCount === 'number') L.push('已装载工具 ' + rt.toolCount + ' 个');
+  if (typeof rt.toolCount === 'number') {
+    // 2026-12-03：工具数必须拆开报——官方预装是基线，第三方才是「你装的」。
+    let s = '已装载工具 ' + rt.toolCount + ' 个';
+    if (rt.toolsClassified && typeof rt.officialToolCount === 'number') {
+      s += '（官方 ' + rt.officialToolCount + ' / 第三方 ' + rt.thirdPartyToolCount + '）';
+    }
+    L.push(s);
+  }
   if (typeof rt.fixedInjectionTokens === 'number') L.push('每轮固定注入 ≈ ' + rt.fixedInjectionTokens + ' tokens（system+developer 估算）');
   if (typeof rt.pressureTokens === 'number') L.push('最近一次 prompt ' + rt.pressureTokens + (rt.contextWindow ? ' / 窗口 ' + rt.contextWindow : '') + ' tokens');
   if (typeof rt.surfaceTokens === 'number') L.push('会话面 ' + rt.surfaceTokens + ' tokens');

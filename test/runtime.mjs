@@ -254,4 +254,27 @@ function getter(services) {
   fs.rmSync(h, { recursive: true, force: true });
 }
 
-console.log('runtime: 通过（' + n + ' 项断言 · 可选服务降级 / 按 role 拆 token / 预算 / 子代理 / 渲染 / 端到端 / 留档 / stale 兜底）');
+// ⑭ 2026-12-03（用户提问触发）：工具数必须拆成「官方基线 / 第三方」。
+// 189 这个总数会让人以为「插件太多」，而官方预装本来就占三成。
+{
+  const { classifyTools, loadOfficialTools, renderRuntime } = await import('../src/runtime.mjs');
+  const list = loadOfficialTools();
+  ok('官方工具清单可读', Array.isArray(list) && list.length > 20, String(list && list.length));
+  ok('清单里没有重复项', list && new Set(list).size === list.length);
+  ok('清单里没有空串', list && list.every((n) => typeof n === 'string' && n.length > 0));
+
+  const names = ['ops_bash', 'read_image', 'my_plugin_tool', 'ego_navigate', 'audit'];
+  const cls = classifyTools(names, ['ops_bash', 'read_image', 'audit']);
+  ok('清单内的算官方', cls.officialCount === 3, String(cls.officialCount));
+  ok('清单外的算第三方', cls.thirdPartyCount === 2, JSON.stringify(cls.thirdParty));
+  ok('第三方列表点名', cls.thirdParty.indexOf('ego_navigate') !== -1 && cls.thirdParty.indexOf('my_plugin_tool') !== -1);
+  ok('清单为空时标 classified=false', classifyTools(names, []).classified === false);
+
+  // render 必须把拆分写出来；没有拆分数据时退回总数
+  const withSplit = renderRuntime({ ok: true, sessionId: 's1', toolCount: 189, officialToolCount: 58, thirdPartyToolCount: 131, toolsClassified: true });
+  ok('渲染含「官方 58 / 第三方 131」', /官方 58 \/ 第三方 131/.test(withSplit), withSplit);
+  const noSplit = renderRuntime({ ok: true, sessionId: 's1', toolCount: 189 });
+  ok('无拆分时只报总数（不编）', /已装载工具 189 个/.test(noSplit) && !/官方/.test(noSplit), noSplit);
+}
+
+console.log('runtime: 通过（' + n + ' 项断言 · 可选服务降级 / 按 role 拆 token / 预算 / 子代理 / 渲染 / 端到端 / 留档 / stale 兜底 / 官方-第三方拆分）');
