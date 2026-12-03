@@ -139,12 +139,21 @@ if (has('findings') || has('explain') || has('plan') || has('triage') || has('ex
     var mod2 = await import('../index.js');
     var built = {};
     mod2.buildTools({}).forEach(function (t) { built[t.name] = t; });
+    // 2026-12-03（真机发现的 #36）：工具面折成 7 个门面后，这里还按旧名 `built.audit_findings`
+    // 找工具 → undefined.execute，`--findings / --explain / --plan / --triage / --export-bundle`
+    // 五个入口全坏。改成走门面的 mode；找不到就明说缺哪个，别再抛 undefined。
+    var auditTool = built['audit'];
+    var reportTool = built['audit_report'];
+    if (!auditTool) { console.error('failed: 体检工具 audit 未注册（buildTools 返回了哪些：' + Object.keys(built).join(',') + '）'); process.exit(1); }
     var res2 = null;
-    if (has('plan')) res2 = await built.audit_plan.execute({ limit: Number(arg('limit', '5')) });
-    else if (has('explain')) res2 = await built.audit_explain.execute({ finding: arg('explain', '') });
-    else if (has('triage')) res2 = await built.audit_triage.execute({ symptom: arg('triage', '') });
-    else if (has('export-bundle')) res2 = await built.audit_export.execute({});
-    else res2 = await built.audit_findings.execute({ severity: arg('severity', 'all'), limit: Number(arg('limit', '20')) });
+    if (has('plan')) res2 = await auditTool.execute({ mode: 'plan', limit: Number(arg('limit', '5')) });
+    else if (has('explain')) res2 = await auditTool.execute({ mode: 'explain', finding: arg('explain', '') });
+    else if (has('triage')) res2 = await auditTool.execute({ mode: 'triage', symptom: arg('triage', '') });
+    else if (has('export-bundle')) {
+      if (!reportTool) { console.error('failed: audit_report 未注册，oncall 包导不出'); process.exit(1); }
+      res2 = await reportTool.execute({ mode: 'export' });
+    }
+    else res2 = await auditTool.execute({ mode: 'findings', severity: arg('severity', 'all'), limit: Number(arg('limit', '20')) });
     // 导出可以显式落盘（--out）；不传就只打印，绝不默认写文件。
     if (has('export-bundle') && has('out')) {
       var outF = arg('out', '');

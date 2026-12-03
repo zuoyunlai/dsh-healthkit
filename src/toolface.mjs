@@ -192,6 +192,8 @@ const FINDINGS_SCHEMA = {
           title: { type: 'string' },
           target: { type: 'string' },
           fixHint: { type: 'string' },
+          // 2026-12-03：能照抄的动作摘要（删几行/改几行/归档几个）；给不出唯一动作时为空串。
+          action: { type: 'string' },
         },
         required: ['fp', 'ruleId', 'severity', 'title'],
       },
@@ -214,6 +216,8 @@ const EXPLAIN_SCHEMA = {
     measured: { type: 'string' },
     confidence: { type: 'string' },
     fixHint: { type: 'string' },
+    // 2026-12-03：照抄清单的结构化形态（kind/file/where/items），summary 里也渲染成多行文本。
+    action: { type: 'object' },
     retired: { type: 'boolean' },
     candidates: { type: 'array', items: { type: 'string' } },
     summary: { type: 'string' },
@@ -713,6 +717,8 @@ function rawToolList(deps) {
       const a = args || {};
       const r = audit({ scenario: a.scenario || 'general' });
       const order = { P0: 0, P1: 1, P2: 2, INFO: 3 };
+      // 2026-12-03：照抄清单（只渲染，不写文件）。
+      const act = await import('./action-plan.mjs');
       const all = r.findings.slice().sort((x, y) => {
         const dx = order[x.severity] === undefined ? 9 : order[x.severity];
         const dy = order[y.severity] === undefined ? 9 : order[y.severity];
@@ -731,8 +737,11 @@ function rawToolList(deps) {
         title: f.title || '',
         target: f.target || '',
         fixHint: f.fixHint || '',
+        // 2026-12-03：能照抄就给动作摘要——「删 1 行（minimumReleaseAgeExclude）：@scope/x@0.3.1」
+        // 比「删除这些条目」有用得多；给不出唯一动作时留空，不编。
+        action: act.actionSummary(f),
       }));
-      const lines = items.map((x, i) => (i + 1) + '. [' + x.severity + '] ' + x.ruleId + ' ' + x.title + (x.target ? ' @ ' + x.target : '') + '\n   fp: ' + x.fp);
+      const lines = items.map((x, i) => (i + 1) + '. [' + x.severity + '] ' + x.ruleId + ' ' + x.title + (x.target ? ' @ ' + x.target : '') + '\n   fp: ' + x.fp + (x.action ? '\n   → ' + x.action : ''));
       if (picked.length > items.length) lines.push('… 还有 ' + (picked.length - items.length) + ' 条未列出（加大 limit 或按 severity 过滤）');
       if (!items.length) lines.push(sev ? '（没有 ' + sev + ' 级问题）' : '（没有未退役的问题）');
       return {
@@ -766,6 +775,8 @@ function rawToolList(deps) {
     },
     execute: async (args) => {
       const { audit } = await import('./engine.mjs');
+      // 2026-12-03：照抄清单——把 measured 里已算好的数据渲染成能直接执行的动作。
+      const act = await import('./action-plan.mjs');
       const a = args || {};
       const r = audit({ scenario: a.scenario || 'general' });
       const all = r.allFindings || r.findings;
@@ -807,6 +818,10 @@ function rawToolList(deps) {
         '置信度：' + (hit.confidence || 'uncertain') + '（uncertain 表示规则只能报告现象，判读要你来做）',
         '修法：' + (hit.fixHint || '（该规则没有固定修法，按证据自行判断）'),
       ];
+      // 2026-12-03：把「修法」从方向升级成动作——文件、section、删哪几行、改成什么版本。
+      // 拿不到唯一动作（安全配置/开发仓/要人定）时 renderActionLines 返回空数组，不硬编。
+      const actionLines = act.renderActionLines(hit);
+      if (actionLines.length) lines.push('', ...actionLines);
       if (isRetired) lines.push('', '状态：已退役记档（' + JSON.stringify(hit.retired) + '），不再计入评分。');
       return {
         found: true,
@@ -819,6 +834,7 @@ function rawToolList(deps) {
         measured,
         confidence: hit.confidence || 'uncertain',
         fixHint: hit.fixHint || '',
+        action: act.actionOf(hit),
         retired: isRetired,
         candidates: [],
         summary: lines.join('\n'),

@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## 未发布 — 2026-12-03
+
+### 照抄清单（把「方向」升级成「动作」）
+
+- `audit mode=explain` 与 `mode=findings` 现在给出**可照抄的动作**：文件、YAML section、删哪几行、
+  改成什么版本、归档哪几个文件。实测本机：R3「删 1 行（`minimumReleaseAgeExclude`）：
+  `@model-go/dsh-modelgo-provider@0.3.1`」、R3b「改 6 行：`dsh-mnemon-source-documents 0.6.5 → 0.6.7`」、
+  R19「归档 10 个：`stroke-compare.html` … `_tex_test.png`」。
+- **仍然只读**：这一层只渲染 `measured` 里已经算好的数据，不写任何配置。没有唯一动作的规则
+  （安全配置、开发仓、要人定以哪个 profile 为准）不产出「照抄行」，只说明要定什么。
+- 网页面板与原生侧栏面板的问题展开区同步显示这一块。
+- 采集层补两处数据：`workspace.underscoreNames`（此前只留数量，用户还得自己去根目录数）、
+  R3/R3b 的 `where`（YAML section 名）。
+
+### 修 CLI 五个入口（门面化的连带遗漏）
+
+- `--findings` / `--explain` / `--plan` / `--triage` / `--export-bundle` 全部按**旧工具名**
+  （`built.audit_findings` 等）找工具——门面化后 `buildTools` 只返回 7 个门面，
+  于是这五个入口一律抛 `Cannot read properties of undefined (reading 'execute')`。
+  改成走门面的 `mode`，找不到时明说缺哪个工具。
+- 加 `test/action-plan.mjs` **真跑子进程**跑这五个 flag（当时的 CLI 断言都是读源码正则，抓不到运行时错误），
+  顺带踩到并修掉 Windows 上 `URL.pathname` 带前导斜杠导致的路径错误。
+
+测试 49 → **50 组**。
+
 ## 0.15.0 — 2026-12-03
 
 **工具面 21 → 7 + 22 条缺陷修订 + 运行时信号 + 变更守门人**（真机跑完 21 个工具后的反哺批；逐条证据见 `docs/FIXLOG-PRODUCT-2026-12-02.md`）。

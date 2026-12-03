@@ -19,6 +19,8 @@ import { productMetrics } from './metrics.mjs';
 import { readLastVerify, timeline as verifyTimeline } from './verify.mjs';
 // 2026-12-02 反哺 #26：守门人首屏要「上次变更 / 现状 / 回滚点」，数据来自快照与 boot 探针。
 import { listCheckpoints, bootPreflight } from './recovery.mjs';
+// 2026-12-03：面板展开区的「照抄清单」。
+import { actionOf } from './action-plan.mjs';
 
 const PREFIX = '/dsh-healthkit-panel';
 
@@ -200,6 +202,8 @@ export function collectSummary() {
     fixHint: f.fixHint || '',
     evidence: (f.evidence || []).slice(0, 4).map((x) => clip(x, 160)),
     measured: clip(f.measured, 320),
+    // 2026-12-03：照抄清单（删哪几行/改成什么/归档哪几个）——面板展开区直接用。
+    action: actionOf(f),
   }));
 
   // 修复顺序：先解 P0 封顶，再按单条增量排
@@ -519,6 +523,28 @@ function findingBlock(it) {
     rows.push('<div class="kv"><b>证据</b><pre>' + it.evidence.map(esc).join('\n') + '</pre></div>');
   }
   if (it.measured) rows.push('<div class="kv"><b>测到的值</b><pre>' + esc(it.measured) + '</pre></div>');
+  // 2026-12-03（照抄清单）：把 measured 里已算好的数据渲染成能直接执行的动作。
+  // 只渲染、不写文件；给不出唯一动作（安全配置/开发仓/要人定）时这块不出现。
+  if (it.action && it.action.kind && it.action.kind !== 'none') {
+    const a = it.action;
+    const label = {
+      'delete-lines': '删这 ' + a.items.length + ' 行',
+      'replace-lines': '改这 ' + a.items.length + ' 行',
+      archive: '归档这 ' + a.items.length + ' 个',
+      decide: '要你定这 ' + a.items.length + ' 个',
+      inspect: '只提醒，无唯一动作',
+    }[a.kind] || a.kind;
+    let inner = '';
+    if (a.file) inner += '<div class="dim">' + esc(a.file) + (a.where ? ' → ' + esc(a.where) : '') + '</div>';
+    if (a.kind === 'replace-lines') {
+      inner += '<pre>' + a.items.map(function (x) { return esc(x.from) + '  →  ' + esc(x.to); }).join('\n') + '</pre>';
+    } else if (a.items && a.items.length) {
+      inner += '<pre>' + a.items.map(esc).join('\n') + '</pre>';
+    }
+      if (a.options) inner += '<div class="dim">可选：' + a.options.map(esc).join(' / ') + '</div>';
+    if (a.note) inner += '<div class="dim">' + esc(a.note) + '</div>';
+    rows.push('<div class="kv"><b>照抄清单</b>' + esc(label) + inner + '</div>');
+  }
   rows.push('<div class="kv"><b>怎么修</b>' + (it.fixHint ? esc(it.fixHint) : '<span class="dim">该规则没有固定修法，按证据自行判断</span>') + '</div>');
   rows.push('<div class="fp">' + esc(it.fp) + '</div>');
   return rows.join('');

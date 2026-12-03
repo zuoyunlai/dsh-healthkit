@@ -51,6 +51,10 @@ export function inspectWorkspace(home) {
     if (pj && pj.dsh) pluginRepos.push(dirs[i]);
   }
   return { workspace: ws, rootFileCount: rootFiles.length, mediaFiles: bigMedia,
-           underscoreFiles: underscore.length, strayHtml: strayHtml,
+           underscoreFiles: underscore.length,
+           // 2026-12-03（用户原则「精确清单」）：只给数量的话，用户还得自己去根目录数——
+           // 名单本来就在手上，留着它才能渲染成「归档这几个文件」。
+           underscoreNames: underscore,
+           strayHtml: strayHtml,
            pluginRepos: pluginRepos, pycache: dirs.indexOf('__pycache__') !== -1 };
 }

@@ -24,6 +24,10 @@ window.__ModuleLoader__.load({
         readOnly: '只读', issues: '问题清单（点开看根因与修法）', plan: '修复顺序',
         // 2026-12-02 反哺 #26：守门人首屏三行
         gateChanged: '上次变更', gateNow: '现状', gateRollback: '回滚点',
+        // 2026-12-03：照抄清单（删几行/改几行/归档几个）
+        actionHead: '照抄清单', actionDelete: '删这 {n} 行', actionReplace: '改这 {n} 行',
+        actionArchive: '归档这 {n} 个', actionDecide: '要你定这 {n} 个',
+        actionInspect: '只提醒，无唯一动作', actionOptions: '可选',
         gateNoCheckpoint: '还没有快照——改配置前先跑 audit_snapshot mode=checkpoint',
         gateRollbackNone: '无（先建一份快照）', gateRollbackOk: ' 可用',
         bootOk: '配置可加载', bootBad: '静态看起不来', gateBlockers: ' 个阻断项', gateWarnings: ' 个警告',
@@ -65,6 +69,9 @@ window.__ModuleLoader__.load({
         title: 'Checkup', refresh: 'Refresh', loading: 'Loading…', retry: 'Retry', error: 'Panel error: ',
         readOnly: 'read-only', issues: 'Findings (expand for root cause)', plan: 'Fix order',
         gateChanged: 'Last change', gateNow: 'Now', gateRollback: 'Rollback point',
+        actionHead: 'Copy-paste list', actionDelete: 'delete {n} line(s)', actionReplace: 'change {n} line(s)',
+        actionArchive: 'archive {n} item(s)', actionDecide: 'your call: {n}',
+        actionInspect: 'advisory only', actionOptions: 'options',
         gateNoCheckpoint: 'No snapshot yet — run audit_snapshot mode=checkpoint before editing config',
         gateRollbackNone: 'none (take a snapshot first)', gateRollbackOk: ' available',
         bootOk: 'config loads', bootBad: 'won’t boot (static)', gateBlockers: ' blockers', gateWarnings: ' warnings',
@@ -502,6 +509,28 @@ window.__ModuleLoader__.load({
       if (it.target) body.push(kv(lang.at, it.target));
       if (it.evidence && it.evidence.length) body.push(kv(lang.evidence, it.evidence.join('\n')));
       if (it.measured) body.push(kv(lang.measured, it.measured));
+      // 2026-12-03：照抄清单——「删这 1 行 / 改这 6 行 / 归档这 10 个」，只渲染不写文件。
+      // 拿不到唯一动作（安全配置、开发仓、要人定）时这一块不出现。
+      if (it.action && it.action.kind && it.action.kind !== 'none') {
+        const a = it.action;
+        const head = (lang.actionHead || '照抄清单') + ' · ' + ({
+          'delete-lines': (lang.actionDelete || '删这 {n} 行').replace('{n}', String(a.items.length)),
+          'replace-lines': (lang.actionReplace || '改这 {n} 行').replace('{n}', String(a.items.length)),
+          archive: (lang.actionArchive || '归档这 {n} 个').replace('{n}', String(a.items.length)),
+          decide: (lang.actionDecide || '要你定这 {n} 个').replace('{n}', String(a.items.length)),
+          inspect: (lang.actionInspect || '只提醒，无唯一动作'),
+        }[a.kind] || a.kind);
+        const lines = [];
+        if (a.file) lines.push(a.file + (a.where ? ' → ' + a.where : ''));
+        if (a.kind === 'replace-lines') {
+          a.items.forEach(function (x) { lines.push(x.from + '  →  ' + x.to); });
+        } else if (a.items && a.items.length) {
+          a.items.forEach(function (x) { lines.push(String(x)); });
+        }
+        if (a.options) lines.push((lang.actionOptions || '可选') + '：' + a.options.join(' / '));
+        if (a.note) lines.push(a.note);
+        body.push(kv(head, lines.join('\n')));
+      }
       body.push(kv(lang.fix, it.fixHint || lang.noFix));
       body.push(h('div', {
         style: { fontSize: FS.tiny, color: C.dim, fontFamily: 'ui-monospace,Consolas,monospace', marginTop: 4 },

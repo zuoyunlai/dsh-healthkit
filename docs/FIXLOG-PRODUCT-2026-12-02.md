@@ -550,3 +550,60 @@ failed to import: ERR_MODULE_NOT_FOUND: Cannot find module '…\profiles\desktop
 **一个观察**：`npm view` 走默认镜像时在发布后 3 分钟内仍报 404 / latest 还是 0.14.3，但**直连 registry API 第一次查询就已经有 0.15.0**。也就是说 0.14.3 记的「传播延迟约 10 分钟」在这台机器上表现为**镜像同步延迟**，不是 registry 本身没上——下次验证优先用 registry API，别用 `npm view` 的默认源判死。
 
 **发版后状态**：本地 `main` 与 `origin/main` 同步；工作区干净；`dist-tags.latest` = 0.15.0。
+
+## 二十二、「照抄清单」与 CLI 五个入口（2026-12-03，发版后）
+
+**起因**：用户问「有没有必要做一键修复」。核实后答案是**不做一键全修，但该做「精确清单」**——因为诉求的真实来源不是「懒得一条条修」，而是「每条都要我自己翻文件定位」。
+
+**证据**（本机 13 条计分项分层）：真正有唯一解的只有 7 个条目（R3 的 1 条 + R3b 的 6 条），其余是价值判断（权限档位、要不要卸插件、哪些散件是垃圾）或需要人定（providers 以哪个 profile 为准）。而 `measured` 里**这些数据早就算好了**：
+
+```
+R3  measured.dead  = ["@model-go/dsh-modelgo-provider@0.3.1"]
+R3b measured.stale = [{entry:"dsh-mnemon-source-documents@0.6.5", installed:"0.6.7"}, …×6]
+R19 measured.strayHtml = ["stroke-compare.html", …×4]
+```
+
+fixHint 给的却是「删除这些条目」「改成实装版本」——**方向，不是动作**。
+
+**实现**：
+- 新增 `src/action-plan.mjs`：`actionOf(finding)` 按 ruleId 分派成六种 `kind`——
+  `delete-lines`（R3）/ `replace-lines`（R3b）/ `archive`（R4、R19）/ `decide`（R1、R6）/
+  `inspect`（R7a/R7b/R7/R8/R10/R19b）/ `none`（其余）。**没有唯一动作时返回 none，不编步骤**。
+- `bumpEntry` 用 `lastIndexOf('@')` 切版本——scoped 包（`@scope/name@1.2.3`）才切得对。
+- 接入三处：`audit mode=findings` 每条的 `→ 删 1 行（…）：…` 摘要、`mode=explain` 的「照抄清单」段、
+  网页面板与原生侧栏面板的展开区。
+- 采集层补数据：`workspace.underscoreNames`（此前只留数量 6，用户还得自己去根目录数）、
+  R3/R3b 的 `where`（YAML section 名）。
+
+**真机输出**（`node bin/audit.mjs --explain R3b`）：
+
+```
+— 照抄清单 —
+文件：C:\Users\Zuoyunlai\.dsh\profiles\desktop/pnpm-workspace.yaml
+位置：minimumReleaseAgeExclude
+说明：改成实装版本；不想豁免就删掉那一行。
+动作：改这 6 行（旧 → 新）
+  dsh-mnemon-source-documents@0.6.5  →  dsh-mnemon-source-documents@0.6.7
+  dsh-mnemon-source-memory-spaces@0.5.33  →  …@0.5.37
+  dsh-mnemon-source-runtime@0.5.24  →  …@0.5.27
+  dsh-mnemon-source-skills@0.5.17  →  …@0.5.20
+  dsh-mnemon-strategy-default-three-tier@0.5.16  →  …@0.5.17
+  dsh-mnemon-strategy-general@0.5.4  →  …@0.5.5
+```
+
+**顺带抓到 #36（门面化的连带遗漏）**：CLI 的 `--findings / --explain / --plan / --triage / --export-bundle` 五个入口全部按**旧工具名**找工具（`built.audit_findings` 等），门面化后 `buildTools({})` 只返回 7 个门面，于是五个入口一律抛 `Cannot read properties of undefined (reading 'execute')`。
+
+- 为什么没被发现：当时的 CLI 断言全是**读源码正则**（`/writePending\(/` 这类），抓不到运行时错误。
+- 修：改走门面的 `mode`；找不到工具时明说缺哪个。
+- 加回归：`test/action-plan.mjs` 用 `spawnSync` **真跑子进程**跑这五个 flag，断言 exit 不是 1、stderr 不含 `failed`。写这个测试时又踩到 Windows 上 `URL.pathname` 带前导斜杠（`/E:/…`）导致路径找不到——已改 `fileURLToPath`。
+
+**设计边界（刻意）**：
+- **仍然只读**。这一层只渲染 `measured`，不写任何配置——「一键修复」的三条前提（先 checkpoint、只做有唯一解的、逐条确认）都不需要，因为根本不动文件。
+- **没有唯一解时不产出照抄行**：`decide` 只列选项（加回 bundles / 卸载），`inspect` 只说明「要改请自己判断」。
+- **插件仓不混进垃圾单**：R19 的归档清单只含 HTML 与 `_` 开头散件，插件仓单独由 R19b 说明「不是垃圾」。
+
+**测试**：新增 `test/action-plan.mjs`（41 断言，测试组 49 → **50**）：六种 kind 的渲染、scoped 包版本切分、
+`decide` 不产出指令、`inspect` 不崩（回归 R7a 那个 TypeError）、未覆盖规则 `none` 且 summary 为空、
+真实体检逐规则 explain 不崩、CLI 五个入口真跑。
+
+**验收**：全量 **50/50 连跑三轮**。

@@ -1,5 +1,8 @@
 // B2：规则层只读采集层交来的事实，不再碰文件系统（守门测试见 test/layering.mjs）。
 
+// 2026-12-03：R3/R3b 的 YAML 锚点。写在配置文件里的 section 名——用户需要它才能定位到行。
+const EXCLUDE_KEY = 'minimumReleaseAgeExclude';
+
 function fpOf(o) {
   var m = o.measured || {};
   // 审计反哺 V03：退役只该静音它自己。多实例规则（R13 跨 profile、R17 跨目录、R22 跨 profile）
@@ -186,10 +189,11 @@ export function runRules(facts, allowlist) {
       });
       if (dead.length) out.push(F({ ruleId: 'R3', dimension: 'consistency', severity: 'P2',
         title: '冷静期豁免打在未安装的包上 ' + dead.length + ' 条', evidence: [p.dir + '/pnpm-workspace.yaml'],
-        measured: { dead: dead, total: excl.length, profile: p.name }, fixHint: 'L2: 删除这些条目（零收益、纯风险）' }));
+        // 2026-12-03：带上 YAML 锚点。没有它，用户知道「该删条目」但不知道删在哪个 section。
+        measured: { dead: dead, total: excl.length, profile: p.name, where: EXCLUDE_KEY }, fixHint: 'L2: 删除这些条目（零收益、纯风险）' }));
       if (stale.length) out.push(F({ ruleId: 'R3b', dimension: 'consistency', severity: 'P2',
         title: '豁免锁定的版本与实装不符 ' + stale.length + ' 条', evidence: [p.dir + '/pnpm-workspace.yaml'],
-        measured: { stale: stale, profile: p.name }, fixHint: 'L2: 改成实装版本，或删除条目' }));
+        measured: { stale: stale, profile: p.name, where: EXCLUDE_KEY }, fixHint: 'L2: 改成实装版本，或删除条目' }));
       // 2026-12-02 反哺 #6：R3c/R3d 原来不带 profile 与 evidence，fpOf 取不到 tail → fp 退化成裸
       // 「R3c」，两个 profile 各一条就撞成同一个指纹：audit_explain 只能解释其一，audit_retire 一刀全记。
       // 0.14.1 给 R3/R3b/R4/R7 补实例标识时漏了这两条。
@@ -593,6 +597,8 @@ export function runRules(facts, allowlist) {
         title: '默认工作区不干净：' + issues.join('，'),
         evidence: [w.workspace.path],
         measured: { rootFiles: w.rootFileCount, media: w.mediaFiles.slice(0, 8), underscore: w.underscoreFiles,
+                    // 2026-12-03：名单要一起带——否则「_ 前缀散件 6 个」还得自己去根目录数。
+                    underscoreNames: (w.underscoreNames || []).slice(0, 20),
                     strayHtml: w.strayHtml.slice(0, 8), pluginRepos: w.pluginRepos, pycache: w.pycache },
         fixHint: '把散件归档到 _archive/<month>/；插件源码仓迁到独立目录并改 file:/link: 指向（不自动做）' }));
     } else {
