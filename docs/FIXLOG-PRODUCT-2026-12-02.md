@@ -653,3 +653,29 @@ fixHint 给的却是「删除这些条目」「改成实装版本」——**方�
 - R6 的 WARN **不会因此消失**（它是提示性检查、不判定），但人工确认已完成。
 
 两次提交后 CI 均 success（`381dcb1` / `d48629b`）。
+
+## 二十四、发版记录（v0.16.0，2026-12-03 14:34 UTC）
+
+**版本**：`0.15.0` → `0.16.0`。纯增量（照抄清单 / 新规则 R14e / CLI 五入口修复），
+但有一处需留意的破坏性：**`engines.node` 从 `>=20` 收紧到 `>=22.19.0`**（对 Node 20 用户）。CHANGELOG 首段用引用块写明了。
+
+**动作**：CHANGELOG「未发布」定稿为 `## 0.16.0 — 2026-12-03` → `npm test` 50/50 → commit `489c866` → `git tag v0.16.0` → push main → push tag。
+
+**CI**：`ci`（main，矩阵已收成 `[22]`）success · `publish`（v0.16.0）success（publish + release 全绿）。
+
+**四项对齐**（与 0.15.0 同口径）：
+
+| 检查项 | 结果 |
+|---|---|
+| `dist-tags.latest` | **0.16.0** |
+| `_npmUser` | `GitHub Actions` + `trustedPublisher` → OIDC |
+| attestations | `slsa.dev/provenance/v1` 已签名 |
+| `gitHead` | `489c8664ee2681333418db25554fbbf9b9166aaf` = tag 提交 |
+| `dist.shasum` vs 本地 `npm pack` | `ca91a7afcd580a4ecbb217435a1fd349deea3d52` == 本地 |
+| GitHub Release | 非 draft / 非 prerelease；正文与 CHANGELOG 首段**仅差尾随空行**（45 vs 44 行） |
+
+<https://github.com/zuoyunlai/dsh-healthkit/releases/tag/v0.16.0>
+
+**又一条传播观察**：这次直连 registry API **第一次查询（发版约 8 秒后）还没出现 0.16.0**，约 15 秒后才查到；而 0.15.0 那次是第一次查就有。说明「传播延迟」不是固定的十几分钟，而是**随机几十秒到十几分钟**——所以验证脚本必须轮询，不能查一次就判死。上一版的结论（别用 `npm view` 默认源判死）仍然成立，这一版补上「也别只查一次」。
+
+**发版后状态**：本地 `main` 与 `origin/main` 同步；工作区干净；`dist-tags.latest` = 0.16.0。
