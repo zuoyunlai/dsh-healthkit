@@ -15,8 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # 2026-12-03：官方宿主要求 ^22.19.0 || >=24.0.0，原来测 [20, 22] 等于在
+      # 「自己声明不支持」的版本上跑门禁。改成只测 22（本地实测 26 也全绿，
+      # 24 待有 runner 再加回来——不为了矩阵好看去测没验证过的线）。
       matrix:
-        node: [20, 22]
+        node: [22]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
