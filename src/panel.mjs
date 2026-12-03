@@ -531,6 +531,7 @@ function findingBlock(it) {
       'delete-lines': '删这 ' + a.items.length + ' 行',
       'replace-lines': '改这 ' + a.items.length + ' 行',
       archive: '归档这 ' + a.items.length + ' 个',
+      'patch-manifest': '补 dsh.bundle 这 ' + a.items.length + ' 个',
       decide: '要你定这 ' + a.items.length + ' 个',
       inspect: '只提醒，无唯一动作',
     }[a.kind] || a.kind;
@@ -538,8 +539,10 @@ function findingBlock(it) {
     if (a.file) inner += '<div class="dim">' + esc(a.file) + (a.where ? ' → ' + esc(a.where) : '') + '</div>';
     if (a.kind === 'replace-lines') {
       inner += '<pre>' + a.items.map(function (x) { return esc(x.from) + '  →  ' + esc(x.to); }).join('\n') + '</pre>';
+    } else if (a.kind === 'patch-manifest') {
+      inner += '<pre>' + a.items.map(function (x) { return esc(x.file || x.bundle); }).join('\n') + '</pre>';
     } else if (a.items && a.items.length) {
-      inner += '<pre>' + a.items.map(esc).join('\n') + '</pre>';
+      inner += '<pre>' + a.items.map(function (x) { return esc(typeof x === 'string' ? x : (x.file || x.from || JSON.stringify(x))); }).join('\n') + '</pre>';
     }
       if (a.options) inner += '<div class="dim">可选：' + a.options.map(esc).join(' / ') + '</div>';
     if (a.note) inner += '<div class="dim">' + esc(a.note) + '</div>';

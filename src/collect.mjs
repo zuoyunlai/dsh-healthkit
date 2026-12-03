@@ -235,6 +235,14 @@ export function collect(ctxOpts) {
     var sinceStart = startIdx >= 0 ? lines.slice(startIdx) : [];
     facts.logs.standInSinceStart = sinceStart.filter(function (l) { return /stand-in module/.test(l); });
     facts.logs.notRunningSinceStart = sinceStart.filter(function (l) { return /newly not running=[1-9]/.test(l); });
+    // 2026-12-03：#37 第三类启动失败——`already not running and still is not: <名字> (./index.js): failed to import`。
+    // R14 只匹配 stand-in、R14b 只匹配 newly，这一类此前谁都不管（本机曾有一条 mkt-tool-wsl 就漏了）。
+    var already = [];
+    sinceStart.forEach(function (l) {
+      var m = /already not running and still is not: ([^\s(]+)/.exec(l);
+      if (m) already.push({ name: m[1], line: l.slice(0, 240) });
+    });
+    facts.logs.alreadyNotRunning = already;
     var lastStartLine = startIdx >= 0 ? lines[startIdx] : '';
     facts.logs.lastStartAt = (lastStartLine.match(/^(\d{4}-\d\d-\d\dT[^\s]+Z)/) || [])[1] || null;
     var served = lines.filter(function (l) { return /served [0-9]+ plugins/.test(l); });

@@ -40,6 +40,8 @@ export const FAULT_RULES = {
   R2c: '配置文件解析不出（本插件的能力缺口也在内）',
   R14: '装载日志出现 stand-in module',
   R14b: '装载日志出现 newly not running',
+  // 2026-12-03：#37 第三类启动失败（一直没在跑 + 仍被声明）——同样是「以为在跑其实没加载」。
+  R14e: '插件一直没在跑且仍被声明（import 失败）',
   R22: 'file:/link: 依赖目标不存在',
   R23: 'bundle 未声明 dsh.bundle（宿主静默跳过）',
   R24: 'profile 未被体检（报告残缺）',

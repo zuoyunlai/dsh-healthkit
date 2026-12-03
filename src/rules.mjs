@@ -327,6 +327,23 @@ export function runRules(facts, allowlist) {
   if (!notRunNow.length && notRunAll.length) out.push(F({ ruleId: 'R14d', dimension: 'reliability', severity: 'INFO',
     title: '历史 newly not running ' + notRunAll.length + ' 次（本次启动无）',
     confidence: 'MEASURED' }));
+  // 2026-12-03（#37）：第三类启动失败——`already not running and still is not: X (./index.js): failed to import`。
+  // R14 只认 stand-in、R14b 只认 newly，这类一直没在跑的插件此前谁都不报。
+  // 但只在「该包仍被某个 profile 声明」时才判 P1：已经移出 bundles 的历史残留不是现行问题。
+  var alreadyRun = facts.logs.alreadyNotRunning || [];
+  if (alreadyRun.length) {
+    var declared = [];
+    alreadyRun.forEach(function (a) {
+      var hitProfile = facts.profiles.filter(function (q) { return Array.isArray(q.bundles) && q.bundles.indexOf(a.name) !== -1; })[0];
+      if (hitProfile) declared.push({ name: a.name, profile: hitProfile.name, line: a.line });
+    });
+    if (declared.length) out.push(F({ ruleId: 'R14e', dimension: 'reliability', severity: 'P1',
+      title: '本次启动有 ' + declared.length + ' 个插件「一直没在跑」且仍被声明（' + declared.map(function (x) { return x.name; }).join('、') + '）',
+      evidence: [facts.home + '/unlag-reload.log'],
+      measured: { declared: declared.map(function (x) { return x.profile + ':' + x.name; }), detail: declared[0].line },
+      confidence: 'MEASURED',
+      fixHint: '这些包声明了要加载但 import 失败（多为入口路径错）。修入口或从对应 profile 的 dsh.profile.bundles 移除；改完用 audit_gate mode=boot 先验。' }));
+  }
 
   facts.disk.forEach(function (d) {
     if (d.bytes < 50 * 1024 * 1024) return;

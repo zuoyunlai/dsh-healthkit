@@ -607,3 +607,38 @@ fixHint 给的却是「删除这些条目」「改成实装版本」——**方�
 真实体检逐规则 explain 不崩、CLI 五个入口真跑。
 
 **验收**：全量 **50/50 连跑三轮**。
+
+## 二十三、照抄清单扩到真故障档 + R14e（2026-12-03 续）
+
+**上一批的缺口**：照抄清单只覆盖 R3/R3b/R4/R19/R1/R6 —— 都是 P2 卫生项，而**P0 级的 R22/R23 反而不给动作**。用户看到「bundle 未声明 dsh.bundle，宿主会静默跳过」却不知道该改哪个文件的哪个字段。
+
+**补齐的五条**：
+
+| 规则 | 新增 kind | 给到什么 |
+|---|---|---|
+| R23（缺 `dsh.bundle`，P0） | `patch-manifest` | 每个包该改的 `node_modules/<包>/package.json` 路径 + 要补的字段原文 |
+| R22（`file:/link:` 目标不存在，P0） | `decide` | 每个断链的 `dep (spec)` + 两条路（恢复目录 / 改 spec） |
+| R25（声明了 bundle 但没装，P1） | `decide` | 缺失的包名 + 两条路（装回 / 从 bundles 移除） |
+| R2c（YAML 解析失败） | `inspect` | YAML 报错原文 + 「改完先跑 audit_gate mode=boot 别直接重启」 |
+| R16（记忆插件叠加） | `decide` | 叠加的插件名 + 实测的固定注入 tokens（没有就提示先跑 live） |
+
+`patch-manifest` 是新增的 kind：它拼出「该改哪个 package.json」——**只拼字符串、不读文件**（这一层必须保持只读）。R23 是本插件最能「一句话修好」的规则，此前却是最没指引的一条。
+
+**新增 R14e（43 条规则）**：启动日志的第三类失败——`already not running and still is not: X (./index.js): failed to import`。R14 只匹配 `stand-in module`、R14b 只匹配 `newly not running`，**这一类谁都不管**（R14 那轮就记下了本机漏掉 `mkt-tool-wsl` 的事）。
+
+判据带两个条件，缺一不可：
+1. **本次启动段**里有该记录（历史不算）
+2. 该包**仍在某个 profile 的 `dsh.profile.bundles` 里**（已移出的历史残留不算——本机那条正是这种）
+
+进 `FAULT_RULES`（P1）。夹具测试覆盖两种情形：仍被声明 → P1；声明里没有它 → 静默。
+
+**CLI 全入口扫雷**：修完 5 个入口后，我用临时脚本把 CLI 其余 21 个 flag 也真跑了一遍（`--boot`/`--check`/`--matrix`/`--preflight`/`--clean-*`/`--disclose`/`--verify`/`--diff`/`--trend`/`--digest`/`--probe-all` …）——
+
+```
+26 个 flag：25 个 ok；`--boot` 按设计返回非零（夹具里故意造了「声明了 bundle 没装」）
+没有第二处旧工具名残留
+```
+
+**建议固化**：这次是用临时脚本扫的（`$DSH_HOME/tmp-cli-scan.mjs`，已删）。它比 `test/action-plan.mjs` 里那 5 个 flag 更全，但 26 个全跑一遍要 30+ 秒——暂时不塞进 `npm test`，留作「改 CLI 后手跑一遍」的检查项，已写进本节。
+
+**验收**：全量 **50/50 连跑三轮**；`docs/MATRIX.md` 重生成（42 → **43 条**）。

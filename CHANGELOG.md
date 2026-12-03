@@ -13,6 +13,19 @@
 - 网页面板与原生侧栏面板的问题展开区同步显示这一块。
 - 采集层补两处数据：`workspace.underscoreNames`（此前只留数量，用户还得自己去根目录数）、
   R3/R3b 的 `where`（YAML section 名）。
+- **覆盖扩到「真故障」那一档**：此前只有 R3/R3b/R4/R19 有唯一动作，P0 级的 R22/R23 反而不给动作。
+  现在补上——R23（缺 `dsh.bundle`）给 `patch-manifest`：直接列出每个包该改哪个
+  `node_modules/<包>/package.json`、补什么字段；R22（`file:/link:` 目标不存在）与 R25
+  （声明了 bundle 但没装）给 `decide`（两条路各是什么）；R2c（YAML 解析失败）给出报错原文并
+  指向 `audit_gate mode=boot` 先验；R16（记忆插件叠加）列出叠加的插件名。
+
+### 新增 R14e：一直没在跑、且仍被声明（43 条规则）
+
+- 启动日志里的第三类失败——`already not running and still is not: X (./index.js): failed to import`——
+  R14 只匹配 `stand-in module`、R14b 只匹配 `newly not running`，**这一类此前谁都不报**
+  （本机曾漏掉一条 `mkt-tool-wsl`，入口被解析成 `.dsh-market/index.js`）。
+- 判据带两个条件：本次启动段里有该记录 **且** 该包仍在某个 profile 的 `dsh.profile.bundles` 里。
+  已移出 bundles 的历史残留不报（本机那条就是），进 `FAULT_RULES`。
 
 ### 修 CLI 五个入口（门面化的连带遗漏）
 
@@ -22,8 +35,11 @@
   改成走门面的 `mode`，找不到时明说缺哪个工具。
 - 加 `test/action-plan.mjs` **真跑子进程**跑这五个 flag（当时的 CLI 断言都是读源码正则，抓不到运行时错误），
   顺带踩到并修掉 Windows 上 `URL.pathname` 带前导斜杠导致的路径错误。
+- 另外把 CLI 其余 21 个入口（`--boot` / `--check` / `--matrix` / `--preflight` / `--clean-*` /
+  `--disclose` / `--verify` / `--diff` …）也用临时脚本扫了一遍：26 个 flag 只有 `--boot`
+  按设计返回非零（夹具故意的坏配置），其余全部正常，没有第二处旧工具名残留。
 
-测试 49 → **50 组**。
+测试 49 → **50 组**；规则 42 → **43 条**。
 
 ## 0.15.0 — 2026-12-03
 

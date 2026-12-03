@@ -35,6 +35,7 @@
 | `R14b` | P1 | reliability | 本次启动出现 newly not running  | ✓ | | | ✓ |
 | `R14c` | INFO | reliability | 历史 stand-in  | ✓ | | | |
 | `R14d` | INFO | reliability | 历史 newly not running  | ✓ | | | |
+| `R14e` | P1 | reliability | 本次启动有  | ✓ | | | ✓ |
 | `R15` | INFO | plugins | 客户端服务插件数  | ✓ | | | |
 | `R16` | P2 | context | 同时挂载  | ✓ | | | ✓ |
 | `R17` | INFO | disk | 大目录  | ✓ | | ✓ | |

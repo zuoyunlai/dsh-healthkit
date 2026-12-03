@@ -117,6 +117,35 @@ if (dups.length) fails.push('fp-unique');
   if (!okFallback) fails.push('R14-old-facts-fallback');
 }
 
+// 2026-12-03（#37）：R14e —— 「一直没在跑」且**仍被声明**才算 P1。
+// 本机曾有一条 mkt-tool-wsl 落在这一类：R14 只认 stand-in、R14b 只认 newly，谁都不管。
+// 但它已从 bundles 移除，所以「历史残留」不该报——判据必须带「仍被声明」这个条件。
+{
+  var R14eBase = JSON.parse(JSON.stringify(facts));
+  R14eBase.logs = R14eBase.logs || {};
+  R14eBase.logs.alreadyNotRunning = [{
+    name: 'orphan-plugin',
+    line: '2026-12-03T01:00:00.000Z a plugin was already not running and still is not: orphan-plugin (./index.js): failed to import: ERR_MODULE_NOT_FOUND',
+  }];
+  // 判据的第二半：该包**仍被某个 profile 声明**。夹具里先把它加进 bundles。
+  var declaredProfile = R14eBase.profiles.filter(function (p) { return Array.isArray(p.bundles); })[0];
+  if (declaredProfile) declaredProfile.bundles.push('orphan-plugin');
+  var e1 = runRules(R14eBase, {}).filter(function (x) { return x.ruleId === 'R14e'; });
+  var okOrphan = e1.length === 1 && e1[0].severity === 'P1';
+  console.log((okOrphan ? 'PASS ' : 'FAIL ') + 'R14e-orphan-is-p1');
+  if (!okOrphan) fails.push('R14e-orphan-is-p1');
+
+  // 声明里没有它 → 不报（历史残留）
+  var R14eGone = JSON.parse(JSON.stringify(R14eBase));
+  R14eGone.profiles.forEach(function (p) {
+    if (Array.isArray(p.bundles)) p.bundles = p.bundles.filter(function (b) { return b !== 'orphan-plugin'; });
+  });
+  var e2 = runRules(R14eGone, {}).filter(function (x) { return x.ruleId === 'R14e'; });
+  var okGone = e2.length === 0;
+  console.log((okGone ? 'PASS ' : 'FAIL ') + 'R14e-unreferenced-silent');
+  if (!okGone) fails.push('R14e-unreferenced-silent');
+}
+
 console.log('---');
 console.log('findings=' + findings.length + ' failed=' + fails.length + ' (' + fails.join(',') + ')');
 if (fails.length) process.exit(1);

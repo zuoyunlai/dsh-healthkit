@@ -65,10 +65,10 @@ ok('没有版本号时补上', bumpEntry('plain', '1.0.0') === 'plain@1.0.0');
 
 // ⑤ 未覆盖的规则：kind=none，且 summary 为空串（不编动作）
 {
-  const a = actionOf(F('R2c', { measured: { path: '/x' } }));
+  const a = actionOf(F('R5', { measured: { path: '/x' } }));
   ok('未覆盖规则 → none', a.kind === 'none');
-  ok('none 的 summary 为空串', actionSummary(F('R2c', { measured: {} })) === '');
-  ok('none 的渲染为空数组', renderActionLines(F('R2c', { measured: {} })).length === 0);
+  ok('none 的 summary 为空串', actionSummary(F('R5', { measured: {} })) === '');
+  ok('none 的渲染为空数组', renderActionLines(F('R5', { measured: {} })).length === 0);
 }
 
 // ⑥ 真实体检：每条规则都跑一遍 explain，一个都不许崩

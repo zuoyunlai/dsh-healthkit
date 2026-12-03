@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
         // 2026-12-03：照抄清单（删几行/改几行/归档几个）
         actionHead: '照抄清单', actionDelete: '删这 {n} 行', actionReplace: '改这 {n} 行',
         actionArchive: '归档这 {n} 个', actionDecide: '要你定这 {n} 个',
-        actionInspect: '只提醒，无唯一动作', actionOptions: '可选',
+        actionInspect: '只提醒，无唯一动作', actionOptions: '可选', actionPatch: '补 dsh.bundle 这 {n} 个',
         gateNoCheckpoint: '还没有快照——改配置前先跑 audit_snapshot mode=checkpoint',
         gateRollbackNone: '无（先建一份快照）', gateRollbackOk: ' 可用',
         bootOk: '配置可加载', bootBad: '静态看起不来', gateBlockers: ' 个阻断项', gateWarnings: ' 个警告',
@@ -71,7 +71,7 @@ window.__ModuleLoader__.load({
         gateChanged: 'Last change', gateNow: 'Now', gateRollback: 'Rollback point',
         actionHead: 'Copy-paste list', actionDelete: 'delete {n} line(s)', actionReplace: 'change {n} line(s)',
         actionArchive: 'archive {n} item(s)', actionDecide: 'your call: {n}',
-        actionInspect: 'advisory only', actionOptions: 'options',
+        actionInspect: 'advisory only', actionOptions: 'options', actionPatch: 'add dsh.bundle to {n} package(s)',
         gateNoCheckpoint: 'No snapshot yet — run audit_snapshot mode=checkpoint before editing config',
         gateRollbackNone: 'none (take a snapshot first)', gateRollbackOk: ' available',
         bootOk: 'config loads', bootBad: 'won’t boot (static)', gateBlockers: ' blockers', gateWarnings: ' warnings',
@@ -517,6 +517,7 @@ window.__ModuleLoader__.load({
           'delete-lines': (lang.actionDelete || '删这 {n} 行').replace('{n}', String(a.items.length)),
           'replace-lines': (lang.actionReplace || '改这 {n} 行').replace('{n}', String(a.items.length)),
           archive: (lang.actionArchive || '归档这 {n} 个').replace('{n}', String(a.items.length)),
+          'patch-manifest': (lang.actionPatch || '补 dsh.bundle 这 {n} 个').replace('{n}', String(a.items.length)),
           decide: (lang.actionDecide || '要你定这 {n} 个').replace('{n}', String(a.items.length)),
           inspect: (lang.actionInspect || '只提醒，无唯一动作'),
         }[a.kind] || a.kind);
@@ -524,8 +525,10 @@ window.__ModuleLoader__.load({
         if (a.file) lines.push(a.file + (a.where ? ' → ' + a.where : ''));
         if (a.kind === 'replace-lines') {
           a.items.forEach(function (x) { lines.push(x.from + '  →  ' + x.to); });
+        } else if (a.kind === 'patch-manifest') {
+          a.items.forEach(function (x) { lines.push(String(x.file || x.bundle)); });
         } else if (a.items && a.items.length) {
-          a.items.forEach(function (x) { lines.push(String(x)); });
+          a.items.forEach(function (x) { lines.push(typeof x === 'string' ? x : String(x.file || x.from || JSON.stringify(x))); });
         }
         if (a.options) lines.push((lang.actionOptions || '可选') + '：' + a.options.join(' / '));
         if (a.note) lines.push(a.note);

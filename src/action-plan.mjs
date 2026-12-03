@@ -112,6 +112,55 @@ export function actionOf(finding) {
   if (id === 'R8' || id === 'R10') {
     return Object.assign(base, { kind: 'inspect', note: '安全配置类：只提醒，改不改由你。' });
   }
+  if (id === 'R23') {
+    // 唯一解：给每个包补 dsh.bundle。没有它宿主静默跳过——这是本插件最能「一句话修好」的规则。
+    const bundles = list(m.bundles);
+    return Object.assign(base, {
+      kind: 'patch-manifest',
+      items: bundles.map(function (b) {
+        return { bundle: b, file: installPathOf(base.file, b) };
+      }),
+      note: '在这些包的 package.json 里加 "dsh": { "bundle": "./cordis.patch.yml" }（路径按包内实际 patch 文件名）；没有它宿主不报错、但插件不生效。',
+    });
+  }
+  if (id === 'R25') {
+    const missing = list(m.missingFromDeps).concat(list(m.notInstalled));
+    return Object.assign(base, {
+      kind: 'decide',
+      items: missing,
+      options: ['把它们安装/加回 dependencies', '从该 profile 的 dsh.profile.bundles 里移除'],
+      note: '宿主会静默跳过这些声明的 bundle——你以为在跑，其实没加载。',
+    });
+  }
+  if (id === 'R22') {
+    const broken = Array.isArray(m.broken) ? m.broken : [];
+    return Object.assign(base, {
+      kind: 'decide',
+      where: 'dependencies（file:/link: 的 spec）',
+      items: broken.map(function (x) { return String(x.dep || '') + '  (' + String(x.spec || '') + ')'; }),
+      options: ['把目录恢复回来（例如把开发仓迁回原路径）', '改 dependencies 里的 spec 指向真实路径'],
+      note: '目标不存在时宿主解析失败，对应 bundle 会被静默跳过；其中 ' + broken.length + ' 个依赖受影响。',
+    });
+  }
+  if (id === 'R2c') {
+    // 给不出「改哪一行」——但能给 YAML 的报错原文，比「解析失败」有用。
+    return Object.assign(base, {
+      kind: 'inspect',
+      where: 'cordis.patch.yml',
+      items: m.error ? [String(m.error)] : [],
+      note: '按报错定位到那一行；改完用 audit_gate mode=boot 先验，别直接重启。',
+    });
+  }
+  if (id === 'R16') {
+    return Object.assign(base, {
+      kind: 'decide',
+      items: list(m.bundles),
+      options: ['定一套主用，其余从 profile.bundles 里关掉', '保留但要接受每轮固定注入的开销'],
+      note: (typeof m.fixedInjectionTokens === 'number')
+        ? '每轮固定注入 ≈ ' + m.fixedInjectionTokens + ' tokens（system+developer 估算）；关掉其余能省下的具体数额要按插件逐个关掉复测。'
+        : '拿不到 token 实测；先跑 audit mode=run live=true 让它算一次。',
+    });
+  }
   // 其余规则：给不出唯一动作就当没有（宁可空着，也不编一个操作步骤）
   return Object.assign(base, { kind: 'none', items: [] });
 }
@@ -129,6 +178,7 @@ export function actionSummary(finding) {
       : '');
   }
   if (a.kind === 'archive') return '归档 ' + n + ' 个' + (n ? '：' + a.items.slice(0, 3).join('、') : '');
+  if (a.kind === 'patch-manifest') return '补 dsh.bundle：' + n + ' 个包的 package.json';
   if (a.kind === 'decide') return '待你定 ' + n + ' 个：' + a.items.slice(0, 3).join('、');
   return '';
 }
@@ -136,6 +186,12 @@ export function actionSummary(finding) {
 // `@scope/name@1.2.3` → `name@1.2.3`（列表里省掉作用域，够认）
 function nameOf(s) { const str = String(s || ''); const at = str.lastIndexOf('@'); return at > 0 ? str.slice(0, at) : str; }
 function verOf(s) { const str = String(s || ''); const at = str.lastIndexOf('@'); return at > 0 ? str.slice(at + 1) : ''; }
+// 由 profile/package.json 推出包的安装路径。只拼字符串，不读文件（这一层必须保持只读）。
+function installPathOf(profilePkg, bundle) {
+  if (!profilePkg) return null;
+  const dir = String(profilePkg).replace(/[\\/][^\\/]+$/, '');
+  return dir + '/node_modules/' + String(bundle) + '/package.json';
+}
 function shortPkg(s) {
   const str = String(s || '');
   const at = str.indexOf('/');
@@ -161,6 +217,12 @@ export function renderActionLines(finding) {
   } else if (a.kind === 'archive') {
     L.push('动作：把这 ' + a.items.length + ' 个移到归档目录（确认后再删）');
     a.items.forEach(function (x) { L.push('  ' + x); });
+  } else if (a.kind === 'patch-manifest') {
+    L.push('动作：给这 ' + a.items.length + ' 个包的 package.json 补字段');
+    L.push('  "dsh": { "bundle": "./cordis.patch.yml" }');
+    a.items.forEach(function (x) {
+      L.push('  ' + (x.file || x.bundle));
+    });
   } else if (a.kind === 'decide') {
     L.push('要你定的 ' + a.items.length + ' 个：');
     a.items.forEach(function (x) { L.push('  ' + x); });
