@@ -162,6 +162,14 @@ const bHostOk = bootPreflight(home, { yaml: STRICT_YAML, hostVersion: '0.2.2-rc.
 ok('声明覆盖宿主版本时不受影响', bHostOk.canBoot === true && bHostOk.compat.verdict === 'ok', JSON.stringify(bHostOk.compat));
 const bHostUnknown = bootPreflight(home, { yaml: STRICT_YAML });
 ok('没给宿主版本时判 unknown，不假装通过', bHostUnknown.compat.verdict === 'unknown' && !!bHostUnknown.compat.note, JSON.stringify(bHostUnknown.compat));
+// 2026-12-15：0.3.0-rc.2 实测宿主按 includePrerelease 比较，<0.3.0 放行 rc 但拒正式版；
+// 上限放宽到 <0.4.0-0 后，0.3.0 的 rc 与正式版都覆盖，0.4 的预发布仍被挡在外面。
+const bHost030rc = bootPreflight(home, { yaml: STRICT_YAML, hostVersion: '0.3.0-rc.2' });
+ok('0.3.0-rc.2 落在声明内', bHost030rc.canBoot === true && bHost030rc.compat.verdict === 'ok', JSON.stringify(bHost030rc.compat));
+const bHost030 = bootPreflight(home, { yaml: STRICT_YAML, hostVersion: '0.3.0' });
+ok('0.3.0 正式版不再被 <0.3.0 误杀', bHost030.canBoot === true && bHost030.compat.verdict === 'ok', JSON.stringify(bHost030.compat));
+const bHost040 = bootPreflight(home, { yaml: STRICT_YAML, hostVersion: '0.4.0-rc.1' });
+ok('0.4 的预发布不在声明内', bHost040.canBoot === false && bHost040.blockers.some((x) => x.code === 'host-version'), JSON.stringify(bHost040.compat));
 
 // ⑩ recover：能启动就不动；起不来才回滚到最新快照
 const okState = recover(home, {});

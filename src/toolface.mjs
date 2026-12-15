@@ -1416,7 +1416,13 @@ function rawToolList(deps) {
   {
     name: 'audit_boot',
     description: '预启动静态探针：判「这份配置还能不能被加载」——bundle 没装 / 没声明 dsh.bundle（宿主会静默跳过）/ cordis.patch.yml 解析不了 / 补丁 id 重复。不 spawn 宿主、不执行插件代码、不联网；判不了的（宿主版本兼容、插件运行时抛错、端口占用）会明确列出来。改完配置先跑它',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    parameters: {
+      type: 'object',
+      properties: {
+        host: { type: 'string', description: '宿主版本（如 0.3.0-rc.2），用于 engines.dsh 对账；不传则判 unknown' },
+      },
+      additionalProperties: false,
+    },
     output: {
       schema: {
         type: 'object',
@@ -1426,21 +1432,26 @@ function rawToolList(deps) {
           blockers: { type: 'number' },
           warnings: { type: 'number' },
           profiles: { type: 'number' },
+          hostVerdict: { type: 'string' },
           summary: { type: 'string' },
         },
         required: ['canBoot', 'summary'],
       },
       render(_args, v) { return text(v.summary); },
     },
-    execute: async () => {
+    execute: async (args) => {
       const { bootPreflight, renderBoot } = await import('./recovery.mjs');
-      const b = bootPreflight(dshHome());
+      // 2026-12-15：门面 audit_gate 已声明 host 参数，这里必须透传给 bootPreflight，
+      // 否则工具面永远「宿主版本对账：unknown」，与 CLI --host 的结果不一致。
+      const host = (args && typeof args.host === 'string' && args.host.trim()) ? args.host.trim() : null;
+      const b = bootPreflight(dshHome(), { hostVersion: host });
       return {
         action: 'boot',
         canBoot: b.canBoot === true,
         blockers: b.blockers.length,
         warnings: b.warnings.length,
         profiles: b.profiles.length,
+        hostVerdict: (b.compat && typeof b.compat.verdict === 'string') ? b.compat.verdict : 'unknown',
         summary: renderBoot(b),
       };
     },

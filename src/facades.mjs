@@ -71,7 +71,7 @@ export const FACADE_SPECS = [
         baseline: { type: 'string', description: 'mode=check：auto（默认，相对上次快照）| none（绝对状态门）' },
         remediation: { type: 'boolean', description: 'mode=check：是否附有序修法清单' },
         fresh: { type: 'boolean', description: 'mode=check：绕过事实缓存立刻重新采集' },
-        host: { type: 'string', description: 'mode=boot：宿主版本（如 0.2.2-rc.5），用于 engines.dsh 对账' },
+        host: { type: 'string', description: 'mode=boot：宿主版本（如 0.3.0-rc.2），用于 engines.dsh 对账' },
       },
       additionalProperties: false,
     },

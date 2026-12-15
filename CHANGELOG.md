@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## 未发布 — 兼容 DSH 0.3.0-rc.2
+
+### 兼容声明放宽（必须，赶在 0.3.0 正式版前）
+
+- `engines.dsh` / `dsh.compatibility.dsh` / `peerDependencies["@deepseek-ai/dsh"]` 同步为
+  `>=0.2.2-0 <0.4.0-0`；`sidebar-right` peer 放宽到 `>=0.1.5-0 <0.4.0-0`；
+  `peerDependencies.react` 改为 `>=18.2.0 <20.0.0`（0.2.x 的 React 18.3 与 0.3.x 的 React 19.3 都覆盖）。
+- 依据：0.3.0-rc.2 宿主用 `semver.satisfies(..., { includePrerelease: true })` 判定，
+  `<0.3.0` 能放行 `0.3.0-rc.2` 但会拒绝 `0.3.0` 正式版（本机无版本豁免）。保留 0.2.2 线的支持，
+  上限加 `-0` 挡掉 0.4 的预发布。
+- `engines.node` 对齐 0.3.0 官方门槛 `^24.22.3 || >=26.13.1`；CI 矩阵改为该两档，publish 用 `24.22.3`。
+
+### 官方工具清单刷新到 0.3.0-rc.2
+
+- `config/official-tools.json`：`forDsh` 0.2.2-rc.5 → 0.3.0-rc.2，58 → 64 条。
+- 移出 12 条：第三方工具 `ops_*`（6）、`create_skill`、`render_ui`、`sidebar_open`、`validate_dsh_ui`，
+  以及 0.3.0 已移除的 `create_worktree`、`working_directory`。
+- 补入 18 条：`apply_patch`、`bash`、`cordis_inspect`、`cua_run_code`、`enter_worktree`、`exit_worktree`、
+  `glob`、`grep`、`list_subagent_models`、`plugin_manager`、`pwsh`、`ralph`、`read`、`timeline_*`（5）。
+  `bash` / `todo_write` / MCP 资源三件套为随包发布但本机未启用的官方工具。
+
+### 修复 `audit_gate mode=boot host=…` 工具面丢参数
+
+- 门面声明了 `host`，但底层 `audit_boot` 的 schema 为空且 `execute` 没读 args → 工具面永远报
+  「宿主版本对账：unknown」，与 CLI `--host` 不一致。现在 raw `audit_boot` 声明并透传 `host`
+  给 `bootPreflight`，输出新增 `hostVerdict`；补了「门面→底层透传 / 0.3.0-rc.2 ok / 0.3.0 正式版 ok /
+  0.4 预发布 mismatch / 不传 unknown」回归断言。
+
+测试组仍是 50 组（recovery 49→52 项断言、runtime / tools-shape 增加断言）。
+
 ## 0.16.0 — 2026-12-03
 
 > **注意（对 Node 20 用户是破坏性的）**：`engines.node` 从 `>=20` 收紧到 `>=22.19.0`，

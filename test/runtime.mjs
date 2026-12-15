@@ -262,6 +262,14 @@ function getter(services) {
   ok('官方工具清单可读', Array.isArray(list) && list.length > 20, String(list && list.length));
   ok('清单里没有重复项', list && new Set(list).size === list.length);
   ok('清单里没有空串', list && list.every((n) => typeof n === 'string' && n.length > 0));
+  // 2026-12-15：清单对齐 DSH 0.3.0-rc.2——新官方工具在列，第三方/已移除的不混进来。
+  ok('清单已对齐 0.3.0-rc.2（新官方工具在列）',
+    ['apply_patch', 'pwsh', 'read', 'glob', 'grep', 'cordis_inspect', 'timeline_tree', 'plugin_manager', 'cua_run_code', 'enter_worktree', 'exit_worktree']
+      .every((n) => list.includes(n)),
+    list.filter((n) => ['apply_patch', 'pwsh', 'read', 'glob', 'grep', 'cordis_inspect', 'timeline_tree', 'plugin_manager', 'cua_run_code', 'enter_worktree', 'exit_worktree'].indexOf(n) === -1).join(','));
+  ok('第三方工具不混入官方清单',
+    ['ops_bash', 'create_skill', 'render_ui', 'sidebar_open', 'validate_dsh_ui'].every((n) => !list.includes(n)),
+    list.filter((n) => ['ops_bash', 'create_skill', 'render_ui', 'sidebar_open', 'validate_dsh_ui'].includes(n)).join(','));
 
   const names = ['ops_bash', 'read_image', 'my_plugin_tool', 'ego_navigate', 'audit'];
   const cls = classifyTools(names, ['ops_bash', 'read_image', 'audit']);

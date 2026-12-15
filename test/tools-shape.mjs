@@ -106,6 +106,22 @@ assert.ok(cp.present + cp.redundant + cp.conflicting + cp.degraded + cp.missing 
 assert.ok(cp.rows.length === 20, '能力域应为 20 个，实得 ' + cp.rows.length);
 assert.ok(/装插件|阶梯/.test(cp.summary), '摘要里应有补救阶梯');
 
+// 2026-12-15：audit_gate 的门面声明了 host，底层 audit_boot 必须真透传——
+// 否则工具面永远「宿主版本对账：unknown」，与 CLI --host 的口径不一致。
+{
+  const okBoot = await byName.audit_gate.execute({ mode: 'boot', host: '0.3.0-rc.2' });
+  assert.equal(okBoot.hostVerdict, 'ok', 'host 应透传到 bootPreflight，实得 ' + okBoot.hostVerdict);
+  assert.equal(okBoot.canBoot, true, '0.3.0-rc.2 应覆盖：' + okBoot.summary);
+  assert.ok(/宿主版本对账：ok/.test(okBoot.summary) && okBoot.summary.includes('0.3.0-rc.2'), okBoot.summary);
+  const badBoot = await byName.audit_gate.execute({ mode: 'boot', host: '0.4.0-rc.1' });
+  assert.equal(badBoot.hostVerdict, 'mismatch');
+  assert.equal(badBoot.canBoot, false, '0.4 预发布应判不覆盖');
+  const freeBoot = await byName.audit_gate.execute({ mode: 'boot', host: '0.3.0' });
+  assert.equal(freeBoot.hostVerdict, 'ok', '0.3.0 正式版应覆盖');
+  const noHost = await byName.audit_gate.execute({ mode: 'boot' });
+  assert.equal(noHost.hostVerdict, 'unknown', '不传 host 仍如实判 unknown');
+}
+
 // --init 的「工具面」文案必须与真实工具数一致：
 // 0.6.0 时它漏写了 trim，7.0 又漏了 capabilities，文案落后于代码没人会发现。
 // 2026-12-02 起工具面是 7 个门面，文案由 TOOL_COUNT 现算。
