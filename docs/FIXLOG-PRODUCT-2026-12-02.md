@@ -711,3 +711,35 @@ fixHint 给的却是「删除这些条目」「改成实装版本」——**方�
 **传播观察（第三次）**：CI 成功后首轮轮询（40 次 × 3s，约 2 分钟）精确版本端点一直 **404**；稍后复查 200，packument 记的发布时间是 `06:03:47Z`——publish 日志在 `06:01:09Z` 已提示「Your package is being processed and may take a few minutes to become available」。所以「CI 绿 + publish success」之后仍要持续轮询 registry，不能把短时 404 判成没发，也不能把 CI 绿当成已可安装。
 
 **发版后状态**：`main` = `origin/main`（含本台账提交）；工作区干净；`dist-tags.latest` = **0.16.1**。
+
+## 二十六、发版记录（v0.16.2，2026-12-29 15:25 UTC）
+
+**批次**：v0.16.2 = `00cb145`（fix(compat)：适配 DSH 0.4.0-rc.1——兼容声明放宽到 `<0.5.0-0`、workspace 存储 v3 解析、官方工具清单移出 workflow/ralph、R13 文案对齐 0.4.x 默认值）+ `6d88b84`（chore(release)：定稿 `## 0.16.2 — 2026-12-29`、package.json 0.16.1 → 0.16.2）。CHANGELOG 首段即 GitHub Release 正文。
+
+**动作**：fix 提交 `00cb145` → 版本载体两处断言替换 → `npm test` **exit 0，51 组全绿**（脚本链 50 → 51 组，新增 `test/workspace-v3.mjs`）→ release 提交 `6d88b84` → `git push origin main` → annotated tag `v0.16.2`（tag 对象 `03ed807` → 提交 `6d88b84`）→ `git push origin v0.16.2`。
+
+**CI**（均 success）：
+
+- `ci`（main，push）run `52551071678`：`test (24.22.3)` success、`test (26.13.1)` success；工作区 == HEAD。
+- `publish`（v0.16.2，push）run `52551089451`：`publish` success（`npm publish --provenance --access public`，npm notice：`dsh-healthkit@0.16.2`、109 files、package size 329.8 kB、shasum `f96343ddb845a5bf967d44952806d0d03ac770e8`、provenance logIndex `4630302320`）；`release` success。
+
+**npm 落地证据**（直连 `https://registry.npmjs.org`，带 cache-buster）：
+
+| 检查项 | 结果 |
+|---|---|
+| `/dsh-healthkit/0.16.2` | **200**；`version=0.16.2`；`gitHead=6d88b8487e716467e7078f28d3c3f93f5257023b` = tag 提交 |
+| `_npmUser` | `GitHub Actions` + `trustedPublisher`（github / oidcConfigId）→ OIDC |
+| `dist.attestations` | `provenance.predicateType=https://slsa.dev/provenance/v1` |
+| `dist.shasum` / integrity | `f96343ddb845a5bf967d44952806d0d03ac770e8`（与 publish 日志同值） / `sha512-OodpMm/EKjU+4q1EV5NlzQlEB1BqEnZGERTzE4kAA/V3E/TWOBnelR2cc+r1ZID9kP99I0SFUAD7nd2PUQbpVw==` |
+| tarball | `https://registry.npmjs.org/dsh-healthkit/-/dsh-healthkit-0.16.2.tgz` HTTP **200**，329809 字节 |
+| `dist-tags.latest` | **0.16.2**（packument `time["0.16.2"] = 2026-12-29T15:25:05.934Z`） |
+| `npm view dsh-healthkit@0.16.2` | version / gitHead / dist.shasum 与上面一致 |
+| 镜像/派生 | yarnpkg `dist-tags.latest=0.16.2`（200）；jsDelivr `@0.16.2/package.json` version=0.16.2（200）；unpkg `@0.16.2/package.json` version=0.16.2（200） |
+| Rekor | `logIndex=4630302320` HTTP 200 |
+| npm status | All Systems Operational |
+
+**GitHub Release**：`v0.16.2` 非 draft / 非 prerelease，publishedAt `2026-12-29T15:21:10Z`，<https://github.com/zuoyunlai/dsh-healthkit/releases/tag/v0.16.2>。
+
+**传播观察（第四次）**：publish 在 `15:20:56Z` 签出 provenance、`15:21:10Z` Release 已建；但随后轮询约 2.5 分钟（50 次 × 3s）精确端点仍 404、packument `dist-tags.latest` 仍 0.16.1、unpkg/jsDelivr 404、npm view E404；约 `15:25:05Z` 才变为公开可见（packument 记录时间一致），多源随即全部 200。结论仍是：CI 绿 + Release 已建只证明上传与发布流程发生，公开索引可能滞后数分钟；必须持续轮询 registry 三端点后再判「已发布」。
+
+**发版后状态**：`main` = `origin/main`（含本台账提交）；工作区干净；`dist-tags.latest` = **0.16.2**。
