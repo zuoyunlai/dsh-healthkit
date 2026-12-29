@@ -59,21 +59,31 @@ cat $H/dsh-auditkit/plugin-status.json          # 看 registered / failures
 `>=0.2.x-0` 形态的下界都会排除其他三元组的预发布版本——实测矩阵见
 `docs/REVIEW-2026-11-16.md` §3 V02。
 
-当前声明（2026-12-15 对齐 DSH 0.3.0-rc.2）：
+当前声明（2026-12-28 对齐 DSH 0.4.0-rc.1）：
 
-- `peerDependencies['@deepseek-ai/dsh'] = '>=0.2.2-0 <0.4.0-0'`（宿主本体，同时覆盖 0.2.2 线与 0.3.x）
-- `peerDependencies['@deepseek-ai/dsh-client-ui-sidebar-right'] = '>=0.1.5-0 <0.4.0-0'`
-- `engines.dsh` 与 `dsh.compatibility.dsh` 同步为 `>=0.2.2-0 <0.4.0-0`
-- `engines.node = '^24.22.3 || >=26.13.1'`（DSH 0.3.0 起的官方门槛）
+- `peerDependencies['@deepseek-ai/dsh'] = '>=0.2.2-0 <0.5.0-0'`（宿主本体，覆盖 0.2.2 线、0.3.x、0.4.x）
+- `peerDependencies['@deepseek-ai/dsh-client-ui-sidebar-right'] = '>=0.1.5-0 <0.5.0-0'`
+- `engines.dsh` 与 `dsh.compatibility.dsh` 同步为 `>=0.2.2-0 <0.5.0-0`
+- `engines.node = '^24.22.3 || >=26.13.1'`（DSH 0.3.0 起门槛，0.4.0-rc.1 仍相同）
 - `peerDependencies.react = '>=18.2.0 <20.0.0'`（0.2.x 客户端是 React 18.3、0.3.x 是 React 19.3；
   插件只用 `createElement` + hooks，两条线都兼容）
 
 **0.3.0-rc.2 实测（2026-12-15）**：宿主 `dsh-app-boot` 的 plugin-compatibility 用
 `semver.satisfies(runtimeVersion, range, { includePrerelease: true })` 判定，所以
 `<0.3.0` 能放行 `0.3.0-rc.2`，但 **0.3.0 正式版会被拒**（`<0.3.0` 不成立，且本机无版本豁免）。
-上限放宽到 `<0.4.0-0` 才能既覆盖 0.3.x、又不把 0.4 的预发布算进来。
+上限用 `<0.5.0-0` 才能覆盖 0.4 的 rc 与正式版、同时把 0.5 的预发布挡在外面。
 本插件自研的 `src/verrange.mjs` 只支持 `>=` `>` `<=` `<` `=` 与空格连接的 AND；
 改声明时别用 `^`/`~`/`||`，否则自己的 boot 探针会报「判不了」。
+
+**0.4.0-rc.1 实测（2026-12-28）**：`<0.4.0-0` 把 `0.4.0-rc.1` 判成 `incompatible-version`（bundle `rows: []`），
+放宽到 `<0.5.0-0` 后才重新放行。同版还有两处影响体检口径的变化：
+
+- **workspace 存储升到 v3**：`tables.workspaces[id]` 不再有 `path`，只有 `defaultEnvironmentId`；
+  目录在 `tables.environments[envId].resources[]`（`{ kind: 'dir', path }`）。`src/workspace.mjs`
+  已按此解析（多资源优先 `kind:'dir'`，默认 id 失效按 `workspaceIds` 回退，旧形状保留）。
+- `compaction-basic` 默认值改为 `thresholdRatio 0.9` / `headroomTokens 32768`，并引入 `minSummaryTokens`；
+  `modelPolicies` 数组仍在 schema 中，R13 计数逻辑不变，只更新了修法文案。
+- 0.3.0-rc.3 起移除了 `workflow` / `ralph` 工具；`config/official-tools.json` 已同步到 `0.4.0-rc.1`（64→62 条）。
 
 **如果将来宿主收紧比较**（strict semver），这里会第一批失效——症状是插件被静默
 disabled（plugin list 有、工具面没有）。届时按宿主当时的精确版本改下界三元组。

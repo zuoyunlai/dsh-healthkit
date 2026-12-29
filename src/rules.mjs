@@ -540,7 +540,7 @@ export function runRules(facts, allowlist) {
           title: '压缩策略覆盖率 ' + ratio + '%（' + covered + '/' + models.length + '），' + p.name + (defKey ? (' 默认模型 ' + defKey + (pol.indexOf(defKey) === -1 ? ' 无策略' : ' 已覆盖')) : ' 未声明默认模型'),
           evidence: [p.dir + '/cordis.patch.yml'],
           measured: { coveragePct: ratio, policies: pol.length, models: models.length, defaultModel: defKey, defaultCovered: defKey ? pol.indexOf(defKey) !== -1 : null, profile: p.name },
-          fixHint: 'L2: 给默认模型补一条 modelPolicy（headroom 参考现有机型的 8192/16384 档）' }));
+          fixHint: 'L2: 给默认模型补一条 modelPolicy（0.4.x 默认 thresholdRatio 0.9 / headroomTokens 32768，可按机型调整）' }));
       }
     }
   });

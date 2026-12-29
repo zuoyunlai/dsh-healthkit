@@ -1,7 +1,7 @@
 {
   "schema": "dsh-healthkit/official-tools/v1",
-  "forDsh": "0.3.0-rc.2",
-  "note": "宿主内置工具名清单（由 @deepseek-ai/* 提供）。forDsh 0.3.0-rc.2：按该版安装包源码里的工具声明与实测会话核对后重建；包含随包发布但本机未启用的 bash / todo_write / MCP 资源三件套，不含第三方插件工具（ops_* / create_skill / render_ui 等已移出）。不在清单里的按第三方计。宿主升级后重跑 audit mode=run live=true，把新出现的官方工具名补进来。",
+  "forDsh": "0.4.0-rc.1",
+  "note": "宿主内置工具名清单（由 @deepseek-ai/* 提供）。forDsh 0.4.0-rc.1：在 0.3.0-rc.2 基线上移出 0.3.0-rc.3 已删除的 workflow / ralph；其余工具名（apply_patch / pwsh / read / glob / grep / timeline_* / cordis_inspect / cua_run_code / plugin_manager 等）仍随 0.4.0-rc.1 发布。不在清单里的按第三方计。宿主升级后重跑 audit mode=run live=true，把新出现的官方工具名补进来。",
   "tools": [
     "apply_patch",
     "ask_user_question",
@@ -26,7 +26,6 @@
     "plugin_manager",
     "present",
     "pwsh",
-    "ralph",
     "read",
     "read_image",
     "read_mcp_resource",
@@ -65,7 +64,6 @@
     "wait_agent",
     "web_fetch",
     "web_search",
-    "workflow",
     "write"
   ]
 }

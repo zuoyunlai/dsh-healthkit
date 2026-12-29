@@ -19,14 +19,64 @@ function byId(j, id) {
   }
   return null;
 }
+function directPath(rec) {
+  if (!rec || typeof rec !== 'object') return null;
+  var p = rec.path || rec.dir || rec.root || rec.cwd || rec.workspacePath;
+  return (typeof p === 'string' && p) ? p : null;
+}
+// workspace 存储 v3（DSH 0.4.0 起）：目录不在 workspace 记录上，而在它引用的 environment 的 resources 里。
+// resources[] 形如 { kind: 'dir', path: '...' }；多资源时优先本地目录。
+function resourcesPath(env) {
+  if (!env || typeof env !== 'object') return null;
+  var res = Array.isArray(env.resources) ? env.resources : [];
+  var usable = res.filter(function (r) { return r && typeof r === 'object' && typeof r.path === 'string' && r.path; });
+  var dir = usable.filter(function (r) { return r.kind === 'dir'; })[0] || usable[0];
+  return dir ? dir.path : directPath(env);
+}
+function resolveRecord(j, rec, id) {
+  if (!rec || typeof rec !== 'object') return null;
+  var p = directPath(rec);
+  var tables = (j && j.tables && typeof j.tables === 'object') ? j.tables : {};
+  var envs = (tables.environments && typeof tables.environments === 'object') ? tables.environments : {};
+  if (!p && rec.defaultEnvironmentId && envs[rec.defaultEnvironmentId]) p = resourcesPath(envs[rec.defaultEnvironmentId]);
+  if (!p && rec.environmentId && envs[rec.environmentId]) p = resourcesPath(envs[rec.environmentId]);
+  if (!p && rec.environment && typeof rec.environment === 'object') p = resourcesPath(rec.environment);
+  if (!p && Array.isArray(rec.resources)) p = resourcesPath(rec);
+  if (!p) return null;
+  return { title: rec.title || rec.name || id || null, path: p };
+}
 
 function pickWorkspace(home) {
   var j = readJson(path.join(home, 'storages', 'workspace.json'), null);
   if (!j) return null;
   var g = j.global || {};
+  var tables = (j.tables && typeof j.tables === 'object') ? j.tables : {};
   var defId = g.defaultWorkspaceId || j.activeId || j.current || null;
-  var rec = byId(j, defId) || (j.tables && byId(j.tables, defId)) || ((g.workspaceIds || []).map(function (id) { return byId(j, id) || (j.tables && byId(j.tables, id)); }).filter(Boolean)[0]);
-  if (rec) return { title: rec.title || rec.name || defId || null, path: rec.path || rec.dir || rec.root || rec.cwd || rec.workspacePath };
+  var rec = byId(j, defId) || (j.tables && byId(j.tables, defId));
+  if (rec) {
+    var direct = resolveRecord(j, rec, defId);
+    if (direct) return direct;
+  }
+  // v3：tables.workspaces[id].defaultEnvironmentId → tables.environments[envId].resources[].path
+  if (defId) {
+    var maps = [tables.workspaces, tables.workspace, j.workspaces, j.workspace];
+    for (var m = 0; m < maps.length; m++) {
+      var map = maps[m];
+      if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+      var r = resolveRecord(j, map[defId], defId);
+      if (r) return r;
+    }
+  }
+  // 默认 id 缺失/指向坏记录时，按 workspaceIds 顺序回退到第一个能解析出目录的工作区。
+  var wmap = (tables.workspaces && typeof tables.workspaces === 'object' && !Array.isArray(tables.workspaces)) ? tables.workspaces : null;
+  if (wmap) {
+    var order = Array.isArray(g.workspaceIds) ? g.workspaceIds : Object.keys(wmap);
+    for (var k = 0; k < order.length; k++) {
+      var rr = resolveRecord(j, wmap[order[k]], order[k]);
+      if (rr) return rr;
+    }
+  }
+  // 更早的数组/列表形状（直接带 path 的 workspace 记录）
   var arr = toArray(j) || toArray(j.list) || toArray(j.workspaces) || toArray(j.items) || toArray(j.registry);
   if (!arr || !arr.length) return null;
   var withPath = arr.filter(function (w) { return w && (w.path || w.dir || w.root || w.cwd || w.workspacePath); });

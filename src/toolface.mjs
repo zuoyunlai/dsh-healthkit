@@ -1419,7 +1419,7 @@ function rawToolList(deps) {
     parameters: {
       type: 'object',
       properties: {
-        host: { type: 'string', description: '宿主版本（如 0.3.0-rc.2），用于 engines.dsh 对账；不传则判 unknown' },
+        host: { type: 'string', description: '宿主版本（如 0.4.0-rc.1），用于 engines.dsh 对账；不传则判 unknown' },
       },
       additionalProperties: false,
     },

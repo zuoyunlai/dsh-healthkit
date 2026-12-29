@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## 未发布 — 兼容 DSH 0.4.0-rc.1
+
+### 兼容声明放宽（必须）
+
+- `engines.dsh` / `dsh.compatibility.dsh` / `peerDependencies["@deepseek-ai/dsh"]` 同步为
+  `>=0.2.2-0 <0.5.0-0`；`sidebar-right` peer 放宽到 `>=0.1.5-0 <0.5.0-0`。
+- 依据：0.4.0-rc.1 实测把 0.16.1 判成 `incompatible-version`（`<0.4.0-0` 挡住 0.4 的预发布，bundle `rows: []`）；
+  宿主仍按 `includePrerelease` 比较，上限 `<0.5.0-0` 覆盖 0.4.x 并挡住 0.5 预发布。`engines.node` 门槛未变。
+
+### workspace 存储 v3 适配（真实覆盖面修复）
+
+- 0.4.0 起 `tables.workspaces[id]` 不再带 `path`，改为 `defaultEnvironmentId` →
+  `tables.environments[envId].resources[]`（`{ kind: 'dir', path }`）。修复前 `inspectWorkspace()` 在真实 v3
+  存储上返回 `null`，R19 / 默认工作区卫生（媒体、`_` 散件、裸 HTML、`__pycache__`、插件仓）整块退化成一条
+  UNKNOWN INFO。
+- `src/workspace.mjs` 支持 v3（多资源优先 `kind:'dir'`；默认 id 失效按 `workspaceIds` 回退），并保留旧形状兼容。
+- 新增 `test/workspace-v3.mjs`，测试组 50 → **51**；README 同步。
+
+### 官方工具清单刷新到 0.4.0-rc.1
+
+- `config/official-tools.json`：`forDsh` 0.3.0-rc.2 → 0.4.0-rc.1，64 → 62 条；移出 0.3.0-rc.3 已删除的
+  `workflow` / `ralph`。`runtime` 测试新增「已移出」断言。
+
+### R13 文案对齐 0.4.x 默认值
+
+- 修法提示的 headroom 参考从 `8192/16384` 改为 `thresholdRatio 0.9 / headroomTokens 32768`；
+  `modelPolicies` 识别保持不变（0.4.0-rc.1 仍在 `compaction-basic` 的 Config schema 中）。
+
+测试断言：recovery 0.4.0-rc.1 / 0.4.0 覆盖、0.5 预发布 mismatch；tools-shape 门面 `host` 透传同步覆盖 0.4 线。
+
 ## 0.16.1 — 2026-12-15
 
 ### 兼容声明放宽（必须，赶在 0.3.0 正式版前）
